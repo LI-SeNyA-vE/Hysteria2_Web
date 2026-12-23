@@ -76,6 +76,7 @@ export interface CreateSubscriptionRequest {
 }
 
 export interface HysteriaConfig {
+  transport?: HysteriaTransport
   port: number
   obfsPassword: string
   masqueradeUrl: string
@@ -83,4 +84,26 @@ export interface HysteriaConfig {
   bandwidthUp: string
   bandwidthDown: string
   sni: string
+}
+
+
+export interface HysteriaQUIC {
+  initStreamReceiveWindow?: number
+  maxStreamReceiveWindow?: number
+  initConnReceiveWindow?: number
+  maxConnReceiveWindow?: number
+  maxIdleTimeout?: string
+  maxIncomingStreams?: number
+  disablePathMTUDiscovery?: boolean
+  disableStatelessReset?: boolean
+}
+
+export interface HysteriaTransport {
+  quic?: HysteriaQUIC
+  congestion?: { type: 'bbr' | 'reno'; bbrProfile?: 'standard' | 'conservative' | 'aggressive' }
+  disableLossCompensation?: boolean
+  ignoreClientBandwidth?: boolean
+  speedTest?: boolean
+  disableUDP?: boolean
+  udpIdleTimeout?: string
 }

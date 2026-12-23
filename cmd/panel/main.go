@@ -104,6 +104,7 @@ func main() {
 				}
 				nc := hysteria.NodeConfig{
 					Port:          desired.ServerConfig.Port,
+					Transport:     desired.ServerConfig.Transport,
 					Users:         desired.ServerConfig.Users,
 					ObfsPassword:  desired.ServerConfig.ObfsPassword,
 					MasqueradeURL: desired.ServerConfig.MasqueradeURL,

@@ -1,181 +1,199 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
 import { getNodeConfig, saveNodeConfig } from '@/api/servers'
 import { getHysteriaStatus, installHysteria, reloadConfig, regenerateCert, startHysteria, stopHysteria } from '@/api/hysteria'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { HysteriaTransportFields } from '@/components/HysteriaTransportFields'
 import { copyToClipboard } from '@/lib/utils'
 import type { HysteriaConfig, Server } from '@/types'
 
-export function ServerHysteriaSettings({ server }: { server: Server }) {
+export const HYSTERIA_SECTIONS = [
+  { id: 'connection', label: 'Подключение', icon: Network, description: 'Порт сервера и параметры, которые попадут в ссылки подключения.' },
+  { id: 'speed', label: 'Скорость', icon: Gauge, description: 'Лимиты полосы, управление перегрузкой и встроенный спидтест.' },
+  { id: 'udp', label: 'UDP', icon: Radio, description: 'Переадресация UDP-трафика приложений внутри туннеля.' },
+  { id: 'quic', label: 'QUIC', icon: SlidersHorizontal, description: 'Окна, таймауты и восстановление соединений. Пустые поля оставляют значения Hysteria по умолчанию.' },
+  { id: 'service', label: 'Служба и TLS', icon: LockKeyhole, description: 'Состояние Hysteria2 и отпечаток сертификата этого сервера.' },
+] as const
+
+export type HysteriaSection = typeof HYSTERIA_SECTIONS[number]['id']
+type Section = 'overview' | HysteriaSection
+
+export function ServerHysteriaSettings({ server, section }: { server: Server; section: Section }) {
   const qc = useQueryClient()
-  const local = server.role === 'main_node1'
   const configKey = ['node-config', server.id]
-  const config = useQuery({ queryKey: configKey, queryFn: () => getNodeConfig(server.id) })
-  const status = useQuery({
-    queryKey: ['hysteria-status'],
-    queryFn: getHysteriaStatus,
-    enabled: local,
-    refetchInterval: 5_000,
-  })
+  const config = useQuery({ queryKey: configKey, queryFn: () => getNodeConfig(server.id), enabled: section !== 'overview' })
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: configKey })
     void qc.invalidateQueries({ queryKey: ['servers'] })
     void qc.invalidateQueries({ queryKey: ['hysteria-status'] })
   }
-  const action = useMutation({
-    mutationFn: async (operation: 'install' | 'start' | 'stop' | 'reload' | 'cert') => {
-      if (operation === 'cert') {
-        await regenerateCert()
-      } else {
-        const operations = { install: installHysteria, start: startHysteria, stop: stopHysteria, reload: reloadConfig }
-        await operations[operation]()
-      }
-    },
-    onSuccess: refresh,
-  })
-  const pin = config.data?.certSha256
-  const [copied, setCopied] = useState(false)
 
   return (
-    <div className="space-y-4">
-      {local && status.data && (
-        <Card>
-          <CardHeader><CardTitle>Служба Hysteria2</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-[13px] text-sub">
-              {status.data.running ? 'Работает' : status.data.installed ? 'Остановлена' : 'Не установлена'}
-              {status.data.version && ` · ${status.data.version}`}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {!status.data.installed ? (
-                <Button size="sm" disabled={action.isPending} onClick={() => action.mutate('install')}>Установить</Button>
-              ) : (
-                <>
-                  <Button size="sm" disabled={action.isPending} onClick={() => action.mutate(status.data.running ? 'stop' : 'start')}>
-                    {status.data.running ? 'Стоп' : 'Запустить'}
-                  </Button>
-                  {status.data.running && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => action.mutate('reload')}>Перезагрузить</Button>}
-                </>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-      <p className="text-[12px] text-dim">Настройки действуют на этот сервер и применяются при следующей синхронизации, когда сервер в сети.</p>
-      {config.isPending && <p className="text-[13px] text-dim">Загружаем настройки…</p>}
-      {config.isError && <p role="alert" className="text-[13px] text-danger">{config.error.message}</p>}
-      {config.data && <ConfigSection serverId={server.id} config={config.data} onSaved={refresh} />}
+    <div hidden={section === 'overview'} className="min-w-0">
+      {section !== 'overview' && config.isPending && <p className="text-sm text-dim">Загружаем настройки…</p>}
+      {section !== 'overview' && config.isError && <p role="alert" className="text-sm text-danger">{config.error.message}</p>}
       {config.data && (
-        <Card>
-          <CardHeader><CardTitle>Сертификат TLS</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-[12px] text-dim">Отпечаток позволяет совместимому клиенту проверить сертификат этого сервера.</p>
-            <div className="flex gap-2">
-              <Input value={pin || ''} placeholder="Отпечаток пока отсутствует" readOnly className="font-mono text-[12px]" />
-              {pin && <Button aria-label="Скопировать отпечаток" variant="outline" size="icon" className="shrink-0"
-                onClick={async () => { await copyToClipboard(pin); setCopied(true); setTimeout(() => setCopied(false), 2000) }}>
-                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              </Button>}
-            </div>
-            {local && (
-              <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => {
-                if (window.confirm('После смены сертификата клиентам с прежним отпечатком понадобится новая ссылка. Продолжить?')) action.mutate('cert')
-              }}>Перегенерировать</Button>
-            )}
-          </CardContent>
-        </Card>
-      )}
-      {(status.isError || action.isError) && (
-        <p role="alert" className="text-[12px] text-danger">{action.error?.message ?? status.error?.message}</p>
+        <SettingsForm server={server} initialConfig={config.data} currentPin={config.data.certSha256} section={section} onSaved={refresh} />
       )}
     </div>
   )
 }
 
-function ConfigSection({ serverId, config, onSaved }: { serverId: number; config: HysteriaConfig; onSaved: () => void }) {
-  const [port, setPort]     = useState(String(config.port))
-  const [obfs, setObfs]     = useState(config.obfsPassword)
-  const [mask, setMask]     = useState(config.masqueradeUrl)
-  const [bwUp, setBwUp]     = useState(config.bandwidthUp)
-  const [bwDown, setBwDown] = useState(config.bandwidthDown)
-  const [sni, setSni]       = useState(config.sni)
-  const [saved, setSaved]   = useState(false)
+type Draft = Omit<HysteriaConfig, 'certSha256' | 'port'> & { port: string }
 
-  const saveMut = useMutation({
-    mutationFn: () => saveNodeConfig(serverId, {
-      port: Number(port),
-      obfsPassword: obfs,
-      masqueradeUrl: mask,
-      bandwidthUp: bwUp,
-      bandwidthDown: bwDown,
-      sni,
-    }),
-    onSuccess: () => { onSaved(); setSaved(true); setTimeout(() => setSaved(false), 2000) },
+function toDraft(config: HysteriaConfig): Draft {
+  return {
+    port: String(config.port), obfsPassword: config.obfsPassword, masqueradeUrl: config.masqueradeUrl,
+    bandwidthUp: config.bandwidthUp, bandwidthDown: config.bandwidthDown, sni: config.sni,
+    transport: config.transport ?? {},
+  }
+}
+
+function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
+  server: Server
+  initialConfig: HysteriaConfig
+  currentPin: string
+  section: Section
+  onSaved: () => void
+}) {
+  const [baseline, setBaseline] = useState(() => toDraft(initialConfig))
+  const [draft, setDraft] = useState(baseline)
+  const [saved, setSaved] = useState(false)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const port = Number(draft.port)
+  const validPort = Number.isInteger(port) && port > 0 && port <= 65535
+  const metadata = HYSTERIA_SECTIONS.find(item => item.id === section)
+  const transport = draft.transport ?? {}
+  const hasBandwidthLimit = [draft.bandwidthUp, draft.bandwidthDown].some(v => v.trim() !== '' && v.trim() !== '0')
+  const bandwidthConflict = hasBandwidthLimit && !!transport.ignoreClientBandwidth
+
+  function update(patch: Partial<Draft>) {
+    setDraft(current => ({ ...current, ...patch }))
+    setSaved(false)
+    save.reset()
+  }
+
+  const save = useMutation({
+    mutationFn: (next: Draft) => saveNodeConfig(server.id, { ...next, port: Number(next.port) }),
+    onSuccess: (_, next) => {
+      setBaseline(next)
+      setSaved(true)
+      onSaved()
+    },
   })
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Конфигурация</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          <Input
-            label="UDP порт"
-            type="number"
-            min="1"
-            max="65535"
-            value={port}
-            onChange={e => setPort(e.target.value)}
-            hint="Убедись, что новый UDP-порт открыт на сервере и у хостинга"
-          />
-          <Input
-            label="Пароль Salamander"
-            type="password"
-            value={obfs}
-            onChange={e => setObfs(e.target.value)}
-            hint="Должен совпадать у сервера и клиента. Пустое поле отключает Salamander."
-          />
-          <Input
-            label="URL фонового сайта"
-            placeholder="https://news.ycombinator.com"
-            value={mask}
-            onChange={e => setMask(e.target.value)}
-            hint="Обычный веб-ответ. Пустое поле отключает фоновый сайт."
-          />
-          <Input
-            label="SNI (подставляется в ссылку клиента)"
-            placeholder="vpn.example.com"
-            value={sni}
-            onChange={e => setSni(e.target.value)}
-            hint="Пусто = без SNI в URI"
-          />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Лимит Upload (сервер→клиент)"
-              placeholder="напр. 100 mbps"
-              value={bwUp}
-              onChange={e => setBwUp(e.target.value)}
-              hint="Пусто = без лимита"
-            />
-            <Input
-              label="Лимит Download (клиент→сервер)"
-              placeholder="напр. 1 gbps"
-              value={bwDown}
-              onChange={e => setBwDown(e.target.value)}
-              hint="Пусто = без лимита"
-            />
+    <div>
+      {metadata && (
+        <header className="mb-5">
+          <h3 className="text-[20px] font-semibold tracking-tight text-text">{metadata.label}</h3>
+          <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-dim">{metadata.description}</p>
+        </header>
+      )}
+      <fieldset disabled={save.isPending} className="min-w-0">
+        {section === 'connection' && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input id="settings-port" label="Порт UDP" type="number" min={1} max={65535}
+              value={draft.port} onChange={e => update({ port: e.target.value })}
+              hint="Открой новый порт в фаерволе сервера и у хостинга." />
+            <Input id="settings-sni" label="Имя сервера в TLS (SNI)" placeholder="vpn.example.com"
+              value={draft.sni} onChange={e => update({ sni: e.target.value })}
+              hint="Добавляется в ссылку клиента. Можно оставить пустым." />
+            <Input id="settings-obfs" label="Пароль Salamander" type="password"
+              value={draft.obfsPassword} onChange={e => update({ obfsPassword: e.target.value })}
+              hint="Должен совпадать у клиента и сервера. Пустое поле отключает Salamander." />
+            <Input id="settings-masquerade" label="URL фонового сайта" placeholder="https://example.com"
+              value={draft.masqueradeUrl} onChange={e => update({ masqueradeUrl: e.target.value })}
+              hint="Обычный веб-ответ сервера. Пустое поле отключает фоновый сайт." />
+            <p className="text-[12px] leading-relaxed text-dim sm:col-span-2">После смены порта, пароля Salamander или SNI импортируй новую ссылку подключения.</p>
           </div>
-          <p className="text-[12px] text-dim">После смены порта, пароля Salamander или SNI импортируй новую ссылку подключения.</p>
-          {saveMut.isError && <p role="alert" className="text-[12px] text-danger">{saveMut.error.message}</p>}
-          <Button size="sm" disabled={!port || !Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535} loading={saveMut.isPending} onClick={() => saveMut.mutate()}>
-            {saved ? <><Check className="w-3.5 h-3.5" /> Сохранено</> : 'Сохранить'}
-          </Button>
+        )}
+        {section === 'speed' && (
+          <div className="mb-5 grid gap-4 border-b border-white/10 pb-5 sm:grid-cols-2">
+            <Input id="bandwidth-up" label="Сервер → клиент" placeholder="100 mbps"
+              value={draft.bandwidthUp} onChange={e => update({ bandwidthUp: e.target.value })}
+              hint="Предел скорости скачивания у клиента." />
+            <Input id="bandwidth-down" label="Клиент → сервер" placeholder="100 mbps"
+              value={draft.bandwidthDown} onChange={e => update({ bandwidthDown: e.target.value })}
+              hint="Предел скорости отдачи у клиента." />
+            <p className="text-[12px] leading-relaxed text-dim sm:col-span-2">Лимиты действуют при Brutal. Пустое поле оставляет направление без лимита сервера.</p>
+          </div>
+        )}
+        {(section === 'speed' || section === 'udp' || section === 'quic') && (
+          <HysteriaTransportFields section={section} value={transport} onChange={transport => update({ transport })} hasBandwidthLimit={hasBandwidthLimit} />
+        )}
+      </fieldset>
+      {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} onChanged={onSaved} />}
+      {(dirty || saved || save.isError || (section !== 'service' && section !== 'overview')) && (
+        <div className="sticky -bottom-1 mt-6 border-t border-white/10 bg-[#18181f] py-3.5">
+          {save.isError && <p role="alert" className="mb-3 text-[13px] text-danger">{save.error.message}</p>}
+          {dirty && !validPort && <p role="alert" className="mb-3 text-[13px] text-danger">Укажи порт от 1 до 65535 в разделе «Подключение».</p>}
+          {bandwidthConflict && <p role="alert" className="mb-3 text-[13px] text-danger">Отключи игнорирование полосы клиента или очисти лимиты в разделе «Скорость».</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p aria-live="polite" className="text-[12px] text-dim">
+              {saved ? 'Сохранено. Сервер применит настройки при синхронизации.' : dirty ? 'Есть несохранённые изменения' : 'Все изменения сохранены'}
+            </p>
+            <div className="flex gap-2">
+              {dirty && <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setDraft(baseline); save.reset() }}>Отменить правки</Button>}
+              <Button size="sm" loading={save.isPending} disabled={!dirty || !validPort || bandwidthConflict} onClick={() => save.mutate(draft)}>
+                Сохранить настройки
+              </Button>
+            </div>
+          </div>
         </div>
-      </CardContent>
-    </Card>
+      )}
+    </div>
+  )
+}
+
+function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string; onChanged: () => void }) {
+  const local = server.role === 'main_node1'
+  const [copied, setCopied] = useState(false)
+  const status = useQuery({ queryKey: ['hysteria-status'], queryFn: getHysteriaStatus, enabled: local, refetchInterval: 5_000 })
+  const action = useMutation({
+    mutationFn: async (operation: 'install' | 'start' | 'stop' | 'reload' | 'cert') => {
+      const operations = { install: installHysteria, start: startHysteria, stop: stopHysteria, reload: reloadConfig, cert: regenerateCert }
+      await operations[operation]()
+    },
+    onSuccess: onChanged,
+  })
+  const service = status.data
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
+        <p className="font-medium text-text">{service ? service.running ? 'Работает' : service.installed ? 'Остановлена' : 'Не установлена' : server.hy2Running ? 'Работает' : 'Не запущена'}</p>
+        {(service?.version || server.hy2Version) && <p className="mt-1 text-[13px] text-dim">{service?.version || server.hy2Version}</p>}
+        {local && service && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!service.installed ? (
+              <Button size="sm" disabled={action.isPending} onClick={() => action.mutate('install')}>Установить</Button>
+            ) : (
+              <>
+                <Button size="sm" disabled={action.isPending} onClick={() => action.mutate(service.running ? 'stop' : 'start')}>{service.running ? 'Остановить' : 'Запустить'}</Button>
+                {service.running && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => action.mutate('reload')}>Перезагрузить</Button>}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div>
+        <div className="flex gap-2">
+          <Input id="server-cert-pin" label="Отпечаток сертификата" value={pin} placeholder="Пока отсутствует" readOnly className="font-mono text-[12px]" />
+          {pin && <Button aria-label="Скопировать отпечаток" variant="outline" size="icon" className="shrink-0 self-end"
+            onClick={async () => { await copyToClipboard(pin); setCopied(true); setTimeout(() => setCopied(false), 2000) }}>
+            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+          </Button>}
+        </div>
+        {local && (
+          <Button size="sm" variant="outline" className="mt-3" disabled={action.isPending} onClick={() => {
+            if (window.confirm('После смены сертификата клиентам с прежним отпечатком понадобится новая ссылка. Продолжить?')) action.mutate('cert')
+          }}>Перегенерировать сертификат</Button>
+        )}
+      </div>
+      {(status.isError || action.isError) && <p role="alert" className="text-[13px] text-danger">{action.error?.message ?? status.error?.message}</p>}
+    </div>
   )
 }

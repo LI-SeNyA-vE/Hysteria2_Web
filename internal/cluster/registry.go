@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hysteria2-web/internal/db"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -182,6 +183,10 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		Users:         users,
 		BandwidthUp:   config.BandwidthUp,
 		BandwidthDown: config.BandwidthDown,
+	}
+
+	if config.Transport != (hyconfig.Transport{}) {
+		serverCfg.Transport = &config.Transport
 	}
 
 	desiredVer, _ := r.db.GetSetting(models.SettingDesiredNodeVersion)

@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"hysteria2-web/internal/db"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/logbuf"
 	"hysteria2-web/internal/models"
 )
@@ -32,6 +33,7 @@ type NodeCascadeClient struct {
 
 // NodeConfig — конфиг, который main передаёт ноде (без обращения к БД).
 type NodeConfig struct {
+	Transport     *hyconfig.Transport
 	Port          int
 	Users         map[string]string
 	ObfsPassword  string
@@ -277,7 +279,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		if nc.Cascade != nil {
 			ob = &outboundCfg{Addr: "127.0.0.1:1080"}
 		}
-		if err := m.buildServerYAMLFromConfig(nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
+		if err := m.buildServerYAMLFromConfig(nc.Transport, nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)
 		}
 		m.mu.Lock()

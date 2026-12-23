@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -58,7 +59,7 @@ type socks5ListenYAML struct {
 }
 
 // buildServerYAMLFromConfig генерирует server.yaml из переданных параметров (без DB).
-func (m *Manager) buildServerYAMLFromConfig(port int, users map[string]string, obfsPassword, masqURL, statsSecret, bwUp, bwDown string, outbound *outboundCfg) error {
+func (m *Manager) buildServerYAMLFromConfig(transport *hyconfig.Transport, port int, users map[string]string, obfsPassword, masqURL, statsSecret, bwUp, bwDown string, outbound *outboundCfg) error {
 	if port == 0 {
 		port = m.port
 	}
@@ -66,6 +67,7 @@ func (m *Manager) buildServerYAMLFromConfig(port int, users map[string]string, o
 		filepath.Join(m.dataDir, "cert.pem"),
 		filepath.Join(m.dataDir, "key.pem"),
 		obfsPassword, masqURL, statsSecret, bwUp, bwDown, users, outbound)
+	cfg.setTransport(transport)
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
@@ -94,6 +96,7 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 	secret, _ := m.db.GetSetting(models.SettingStatsSecret)
 	cfg := buildCfg(c.Port, filepath.Join(m.dataDir, "cert.pem"), filepath.Join(m.dataDir, "key.pem"),
 		c.ObfsPassword, c.MasqueradeURL, secret, c.BandwidthUp, c.BandwidthDown, userMap, outbound)
+	cfg.setTransport(&c.Transport)
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -105,20 +108,22 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 // ── YAML-структуры конфига hysteria2 server ─────────────────────────────────
 
 type serverYAML struct {
-	Listen       string         `yaml:"listen"`
-	TLS          tlsYAML        `yaml:"tls"`
-	Obfs         *obfsYAML      `yaml:"obfs,omitempty"`
-	Auth         authYAML       `yaml:"auth"`
-	Bandwidth    *bandwidthYAML `yaml:"bandwidth,omitempty"`
-	Masquerade   *masqYAML      `yaml:"masquerade,omitempty"`
-	TrafficStats statsYAML      `yaml:"trafficStats"`
-	Outbounds    []outboundYAML `yaml:"outbounds,omitempty"`
-	ACL          *aclYAML       `yaml:"acl,omitempty"`
+	hyconfig.Transport `yaml:",inline"`
+	Listen             string         `yaml:"listen"`
+	TLS                tlsYAML        `yaml:"tls"`
+	Obfs               *obfsYAML      `yaml:"obfs,omitempty"`
+	Auth               authYAML       `yaml:"auth"`
+	Bandwidth          *bandwidthYAML `yaml:"bandwidth,omitempty"`
+	Masquerade         *masqYAML      `yaml:"masquerade,omitempty"`
+	TrafficStats       statsYAML      `yaml:"trafficStats"`
+	Outbounds          []outboundYAML `yaml:"outbounds,omitempty"`
+	ACL                *aclYAML       `yaml:"acl,omitempty"`
 }
 
 type bandwidthYAML struct {
-	Up   string `yaml:"up,omitempty"`
-	Down string `yaml:"down,omitempty"`
+	DisableLossCompensation bool   `yaml:"disableLossCompensation,omitempty"`
+	Up                      string `yaml:"up,omitempty"`
+	Down                    string `yaml:"down,omitempty"`
 }
 
 type tlsYAML struct {
@@ -167,6 +172,19 @@ type socks5YAML struct {
 
 type aclYAML struct {
 	Inline []string `yaml:"inline"`
+}
+
+func (c *serverYAML) setTransport(t *hyconfig.Transport) {
+	if t == nil {
+		return
+	}
+	c.Transport = *t
+	if t.DisableLossCompensation {
+		if c.Bandwidth == nil {
+			c.Bandwidth = &bandwidthYAML{}
+		}
+		c.Bandwidth.DisableLossCompensation = true
+	}
 }
 
 func buildCfg(port int, certPath, keyPath, obfs, masqURL, statsSecret, bwUp, bwDown string,

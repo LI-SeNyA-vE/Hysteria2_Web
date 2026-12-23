@@ -12,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"gorm.io/gorm"
 
+	"hysteria2-web/internal/db"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -68,9 +70,16 @@ func (s *Server) handleUpdateNodeConfig(w http.ResponseWriter, r *http.Request) 
 // saveServerHysteria snapshots one server's effective settings in a single update.
 func (s *Server) saveServerHysteria(w http.ResponseWriter, r *http.Request, server models.Server) {
 	config := s.db.HysteriaConfig(server)
-	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
+	payload := struct {
+		*db.HysteriaConfig
+		Transport *hyconfig.Transport `json:"transport"`
+	}{HysteriaConfig: &config}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeErr(w, http.StatusBadRequest, "неверный JSON")
 		return
+	}
+	if payload.Transport != nil {
+		config.Transport = *payload.Transport
 	}
 	if config.Port < 1 || config.Port > 65535 {
 		writeErr(w, http.StatusBadRequest, "UDP-порт должен быть от 1 до 65535")
@@ -97,8 +106,17 @@ func (s *Server) saveServerHysteria(w http.ResponseWriter, r *http.Request, serv
 		writeErr(w, http.StatusBadRequest, "SNI должен быть именем сервера без схемы и порта")
 		return
 	}
+	if err := config.Transport.Validate(config.BandwidthUp, config.BandwidthDown); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	transport, err := json.Marshal(config.Transport)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "не удалось подготовить настройки транспорта")
+		return
+	}
 	result := s.db.WithContext(r.Context()).Model(&models.Server{}).Where("id = ?", server.ID).Updates(map[string]any{
-		"config_port": config.Port, "obfs_password": config.ObfsPassword, "sni": config.SNI,
+		"hysteria_transport": string(transport), "config_port": config.Port, "obfs_password": config.ObfsPassword, "sni": config.SNI,
 		"bandwidth_up": config.BandwidthUp, "bandwidth_down": config.BandwidthDown, "masquerade_url": config.MasqueradeURL,
 	})
 	if result.Error != nil {

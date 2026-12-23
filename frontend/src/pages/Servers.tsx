@@ -1,17 +1,17 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
-import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal } from 'lucide-react'
+import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal, LayoutList } from 'lucide-react'
 import { getServers, getServerLogs, pushNodeUpdate, updateServerName } from '@/api/servers'
 import { getPanelLogs } from '@/api/logs'
 import { getSettings } from '@/api/settings'
 import { Input } from '@/components/ui/input'
-import { ServerHysteriaSettings } from '@/components/ServerHysteriaSettings'
+import { HYSTERIA_SECTIONS, ServerHysteriaSettings, type HysteriaSection } from '@/components/ServerHysteriaSettings'
 import { LogLine } from '@/components/LogLine'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { copyToClipboard } from '@/lib/utils'
+import { cn, copyToClipboard } from '@/lib/utils'
 import type { Server as ServerType, ServerRole } from '@/types'
 
 const ROLE_RU: Record<ServerRole, string> = {
@@ -186,7 +186,7 @@ function ServerDetailDialog({
   onOpenLogs: (s: ServerType) => void
   onRenamed: () => void
 }) {
-  const [section, setSection] = useState<'overview' | 'settings'>('overview')
+  const [section, setSection] = useState<'overview' | HysteriaSection>('overview')
   const [editName, setEditName] = useState('')
   const [nameSaved, setNameSaved] = useState(false)
 
@@ -213,71 +213,86 @@ function ServerDetailDialog({
       onClose={onClose}
       title={server.displayName || server.name}
       description={`${ROLE_RU[server.role]} · ${server.publicIp}`}
-      className="max-w-2xl max-h-[90dvh] overflow-y-auto"
+      className="max-w-[920px] max-h-[90dvh] overflow-y-auto md:h-[min(760px,90dvh)]"
     >
-      {server.role !== 'main' && (
-        <div className="mb-5 flex flex-wrap gap-2" aria-label="Разделы сервера">
-          <Button size="sm" variant={section === 'overview' ? 'default' : 'outline'} aria-pressed={section === 'overview'} onClick={() => setSection('overview')}>Обзор</Button>
-          <Button size="sm" variant={section === 'settings' ? 'default' : 'outline'} aria-pressed={section === 'settings'} onClick={() => setSection('settings')}>Настройки Hysteria2</Button>
-        </div>
-      )}
-      {section === 'settings' && server.role !== 'main' ? <ServerHysteriaSettings server={server} /> : (
-      <div className="space-y-5">
+      <div className={cn('grid gap-5', server.role !== 'main' && 'md:grid-cols-[174px_minmax(0,1fr)] md:gap-7')}>
+        {server.role !== 'main' && (
+          <nav aria-label="Разделы сервера" className="flex min-w-0 gap-1 overflow-x-auto border-b border-white/10 pb-2 md:sticky md:top-2 md:flex-col md:self-start md:overflow-visible md:border-b-0 md:border-r md:pb-0 md:pr-3">
+            {([{ id: 'overview', label: 'Обзор', icon: LayoutList }, ...HYSTERIA_SECTIONS] as const).map(item => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={section === item.id ? 'true' : undefined}
+                onClick={() => setSection(item.id)}
+                className={cn('flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                  section === item.id ? 'bg-accent/15 text-[#c5bcff]' : 'text-sub hover:bg-white/[0.05] hover:text-text')}
+              >
+                <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="min-w-0">
+          {server.role !== 'main' && <ServerHysteriaSettings server={server} section={section} />}
+          {section === 'overview' && (
+            <div className="space-y-5">
+              {/* Переименование */}
+              <div>
+                <p className="text-[12px] text-dim mb-2">Пользовательское имя</p>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder={server.name}
+                    value={editName}
+                    onChange={e => setEditName(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && renameMut.mutate()}
+                  />
+                  <Button size="sm" loading={renameMut.isPending} onClick={() => renameMut.mutate()}>
+                    {nameSaved ? <><Check className="w-3.5 h-3.5" /> Сохранено</> : <><Pencil className="w-3.5 h-3.5" /> Сохранить</>}
+                  </Button>
+                </div>
+              </div>
 
-        {/* Переименование */}
-        <div>
-          <p className="text-[12px] text-dim mb-2">Пользовательское имя</p>
-          <div className="flex gap-2">
-            <Input
-              placeholder={server.name}
-              value={editName}
-              onChange={e => setEditName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && renameMut.mutate()}
-            />
-            <Button size="sm" loading={renameMut.isPending} onClick={() => renameMut.mutate()}>
-              {nameSaved ? <><Check className="w-3.5 h-3.5" /> Сохранено</> : <><Pencil className="w-3.5 h-3.5" /> Сохранить</>}
-            </Button>
-          </div>
-        </div>
+              {/* Статус панели */}
+              <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
+                <p className="text-[12px] font-medium text-sub mb-3">Состояние</p>
+                <InfoRow label="Панель" value={
+                  online
+                    ? <Badge dot variant="success">В сети</Badge>
+                    : <Badge dot variant="danger">Оффлайн</Badge>
+                } />
+                <InfoRow label="Hysteria2" value={
+                  <span className="flex items-center gap-1.5">
+                    <span className={`w-1.5 h-1.5 rounded-full ${server.hy2Running ? 'bg-green-400' : 'bg-slate-500'}`} />
+                    <span className="text-[13px]">{server.hy2Running ? 'Работает' : 'Остановлен'}</span>
+                  </span>
+                } />
+                {server.hy2Version && <InfoRow label="Версия Hysteria2" value={server.hy2Version} />}
+                {server.panelVersion && <InfoRow label="Версия панели" value={server.panelVersion} />}
+              </div>
 
-        {/* Статус панели */}
-        <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
-          <p className="text-[12px] font-medium text-sub mb-3">Состояние</p>
-          <InfoRow label="Панель" value={
-            online
-              ? <Badge dot variant="success">В сети</Badge>
-              : <Badge dot variant="danger">Оффлайн</Badge>
-          } />
-          <InfoRow label="Hysteria2" value={
-            <span className="flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${server.hy2Running ? 'bg-green-400' : 'bg-slate-500'}`} />
-              <span className="text-[13px]">{server.hy2Running ? 'Работает' : 'Остановлен'}</span>
-            </span>
-          } />
-          {server.hy2Version && <InfoRow label="Версия Hysteria2" value={server.hy2Version} />}
-          {server.panelVersion && <InfoRow label="Версия панели" value={server.panelVersion} />}
-        </div>
+              {/* Сетевые параметры */}
+              <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
+                <p className="text-[12px] font-medium text-sub mb-3">Сеть</p>
+                <InfoRow label="IP адрес" value={server.publicIp} />
+                <InfoRow label="UDP порт" value={`:${server.hy2Port}`} />
+                {server.lastSeenAt && (
+                  <InfoRow label="Последний heartbeat" value={
+                    <span className="text-[12px]">
+                      {new Date(server.lastSeenAt).toLocaleTimeString('ru')}
+                    </span>
+                  } />
+                )}
+              </div>
 
-        {/* Сетевые параметры */}
-        <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
-          <p className="text-[12px] font-medium text-sub mb-3">Сеть</p>
-          <InfoRow label="IP адрес" value={server.publicIp} />
-          <InfoRow label="UDP порт" value={`:${server.hy2Port}`} />
-          {server.lastSeenAt && (
-            <InfoRow label="Последний heartbeat" value={
-              <span className="text-[12px]">
-                {new Date(server.lastSeenAt).toLocaleTimeString('ru')}
-              </span>
-            } />
+              {/* Действия */}
+              <Button variant="outline" size="sm" onClick={() => onOpenLogs(server)}>
+                <ScrollText className="w-3.5 h-3.5" /> Логи
+              </Button>
+            </div>
           )}
         </div>
-
-        {/* Действия */}
-        <Button variant="outline" size="sm" onClick={() => onOpenLogs(server)}>
-          <ScrollText className="w-3.5 h-3.5" /> Логи
-        </Button>
       </div>
-      )}
     </Dialog>
   )
 }

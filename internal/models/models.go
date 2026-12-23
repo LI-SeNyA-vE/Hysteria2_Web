@@ -1,7 +1,11 @@
 // Package models содержит GORM-модели панели.
 package models
 
-import "time"
+import (
+	"time"
+
+	"hysteria2-web/internal/hyconfig"
+)
 
 // Роли серверов в каскадной сети.
 const (
@@ -28,13 +32,14 @@ type Server struct {
 	// Пусто = использовать первую доступную node2, @direct = прямой выход.
 	CascadeTarget string `gorm:"column:cascade_target"`
 	// ConfigPort marks settings saved for this server. Zero reads legacy defaults.
-	ConfigPort    int        `gorm:"column:config_port"`
-	ObfsPassword  string     `gorm:"column:obfs_password"`
-	SNI           string     `gorm:"column:sni"`
-	BandwidthUp   string     `gorm:"column:bandwidth_up"`
-	BandwidthDown string     `gorm:"column:bandwidth_down"`
-	MasqueradeURL string     `gorm:"column:masquerade_url"`
-	LastSeenAt    *time.Time `gorm:"column:last_seen_at"`
+	Transport     hyconfig.Transport `gorm:"column:hysteria_transport;serializer:json;type:text"`
+	ConfigPort    int                `gorm:"column:config_port"`
+	ObfsPassword  string             `gorm:"column:obfs_password"`
+	SNI           string             `gorm:"column:sni"`
+	BandwidthUp   string             `gorm:"column:bandwidth_up"`
+	BandwidthDown string             `gorm:"column:bandwidth_down"`
+	MasqueradeURL string             `gorm:"column:masquerade_url"`
+	LastSeenAt    *time.Time         `gorm:"column:last_seen_at"`
 	CreatedAt     time.Time
 }
 

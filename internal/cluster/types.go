@@ -2,6 +2,8 @@
 // Ноды POST-ят heartbeats на main и получают DesiredNodeConfig в ответ (pull-модель).
 package cluster
 
+import "hysteria2-web/internal/hyconfig"
+
 // RegisterRequest — нода регистрируется на main при старте.
 type RegisterRequest struct {
 	Role       string `json:"role"`
@@ -35,13 +37,14 @@ type HeartbeatRequest struct {
 
 // NodeServerConfig — параметры, которые main передаёт ноде для генерации server.yaml.
 type NodeServerConfig struct {
-	Port          int               `json:"port,omitempty"`
-	ObfsPassword  string            `json:"obfsPassword"`
-	MasqueradeURL string            `json:"masqueradeUrl"`
-	StatsSecret   string            `json:"statsSecret"`
-	Users         map[string]string `json:"users"` // имя → пароль
-	BandwidthUp   string            `json:"bandwidthUp,omitempty"`
-	BandwidthDown string            `json:"bandwidthDown,omitempty"`
+	Transport     *hyconfig.Transport `json:"transport,omitempty"`
+	Port          int                 `json:"port,omitempty"`
+	ObfsPassword  string              `json:"obfsPassword"`
+	MasqueradeURL string              `json:"masqueradeUrl"`
+	StatsSecret   string              `json:"statsSecret"`
+	Users         map[string]string   `json:"users"` // имя → пароль
+	BandwidthUp   string              `json:"bandwidthUp,omitempty"`
+	BandwidthDown string              `json:"bandwidthDown,omitempty"`
 }
 
 // CascadeClientConfig — параметры для client.yaml на node1 (каскад на node2).

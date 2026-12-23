@@ -78,6 +78,19 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 		t.Fatal("another server's settings changed")
 	}
 	request(http.MethodPut, configPath, `{"bandwidthDown":"100 mbps"}`, true, http.StatusNoContent)
+	request(http.MethodPut, configPath, `{"transport":{"disableUDP":true,"udpIdleTimeout":"10s"}}`, true, http.StatusBadRequest)
+	request(http.MethodPut, configPath, `{"transport":{"speedTest":true,"quic":{"maxIdleTimeout":"45s"}}}`, true, http.StatusNoContent)
+	nextTransport := reg.BuildDesiredConfig(one.Role, one.Name).ServerConfig.Transport
+	if nextTransport == nil || !nextTransport.SpeedTest || nextTransport.QUIC == nil || nextTransport.QUIC.MaxIdleTimeout != "45s" {
+		t.Fatal("transport settings did not reach the edited node")
+	}
+	if reg.BuildDesiredConfig(two.Role, two.Name).ServerConfig.Transport != nil {
+		t.Fatal("transport settings leaked to another node")
+	}
+	request(http.MethodPut, configPath, `{"transport":{}}`, true, http.StatusNoContent)
+	if reg.BuildDesiredConfig(one.Role, one.Name).ServerConfig.Transport != nil {
+		t.Fatal("cannot restore transport defaults")
+	}
 	if reg.BuildDesiredConfig(one.Role, one.Name).Version == nextOne.Version {
 		t.Fatal("changing bandwidth alone must trigger a new revision")
 	}
