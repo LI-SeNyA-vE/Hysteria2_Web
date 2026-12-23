@@ -1,19 +1,22 @@
 import { forwardRef, type InputHTMLAttributes } from 'react'
 import { cn } from '@/lib/utils'
+import { FieldHelp } from './field-help'
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string
   hint?: string
+  tooltip?: string
   error?: string
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ className, label, hint, error, id, ...props }, ref) => (
+  ({ className, label, hint, tooltip, error, id, ...props }, ref) => (
     <div className="w-full">
       {label && (
-        <label htmlFor={id} className="block text-[12px] font-medium text-dim uppercase tracking-[0.06em] mb-2">
-          {label}
-        </label>
+        <div className="mb-2 flex items-center gap-2">
+          <label htmlFor={id} className="text-[12px] font-medium text-dim uppercase tracking-[0.06em]">{label}</label>
+          {tooltip && <FieldHelp label={label} text={tooltip} />}
+        </div>
       )}
       <input
         ref={ref}

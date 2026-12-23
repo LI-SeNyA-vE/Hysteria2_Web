@@ -1,3 +1,4 @@
+import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import type { HysteriaQUIC, HysteriaTransport } from '@/types'
 
@@ -31,30 +32,33 @@ export function HysteriaTransportFields({ section, value, onChange, hasBandwidth
   if (section === 'speed') {
     return (
       <div className="space-y-4">
-        <label className="block space-y-2 text-[13px] text-sub">
-          <span>Управление перегрузкой</span>
-          <select className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion?.type ?? ''}
+        <div className="space-y-2 text-[13px] text-sub">
+          <div className="flex items-center gap-2">
+            <label htmlFor="congestion-control">Управление перегрузкой</label>
+            <FieldHelp label="Управление перегрузкой" text="BBR оценивает пропускную способность и задержку. Reno наращивает скорость осторожнее и снижает её при потерях. Для обычной работы оставь BBR. Оба режима действуют только там, где не используется Brutal." />
+          </div>
+          <select id="congestion-control" className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion?.type ?? 'bbr'}
             onChange={e => {
               const type = e.target.value
               update({ congestion: type === 'bbr' || type === 'reno' ? { type } : undefined })
             }}>
-            <option value="">По умолчанию (BBR)</option>
-            <option value="bbr">BBR</option>
+            <option value="bbr">BBR (по умолчанию)</option>
             <option value="reno">Reno</option>
           </select>
-          <span className="block text-[12px] text-dim">Определяет, как сервер подбирает темп отправки, когда не используется Brutal.</span>
-        </label>
-        {value.congestion?.type === 'bbr' && (
-          <label className="block space-y-2 text-[13px] text-sub">
-            <span>Профиль BBR</span>
-            <select className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion.bbrProfile ?? 'standard'}
+        </div>
+        {(value.congestion?.type ?? 'bbr') === 'bbr' && (
+          <div className="space-y-2 text-[13px] text-sub">
+            <div className="flex items-center gap-2">
+              <label htmlFor="bbr-profile">Профиль BBR</label>
+              <FieldHelp label="Профиль BBR" text="Начни со стандартного. Меняй профиль только после замеров скорости и задержки под нагрузкой." />
+            </div>
+            <select id="bbr-profile" className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion?.bbrProfile ?? 'standard'}
               onChange={e => update({ congestion: { type: 'bbr', bbrProfile: e.target.value as 'standard' | 'conservative' | 'aggressive' } })}>
               <option value="standard">Стандартный</option>
               <option value="conservative">Консервативный</option>
               <option value="aggressive">Агрессивный</option>
             </select>
-            <span className="block text-[12px] text-dim">Агрессивный профиль может поднять скорость, но увеличивать задержку под нагрузкой.</span>
-          </label>
+          </div>
         )}
         <Toggle label="Игнорировать полосу клиента" checked={!!value.ignoreClientBandwidth}
           disabled={hasBandwidthLimit && !value.ignoreClientBandwidth}
@@ -78,7 +82,7 @@ export function HysteriaTransportFields({ section, value, onChange, hasBandwidth
           onChange={checked => update({ disableUDP: checked, ...(checked ? { udpIdleTimeout: undefined } : {}) })} />
         {!value.disableUDP && (
           <Input id="udp-idle-timeout" label="Таймаут UDP без активности" placeholder="60s" value={value.udpIdleTimeout ?? ''}
-            hint="Сколько держать UDP-сессию без пакетов. Пустое поле оставляет значение Hysteria по умолчанию."
+            tooltip="Сколько держать UDP-сессию без пакетов. Пустое поле оставляет значение Hysteria по умолчанию."
             onChange={e => update({ udpIdleTimeout: e.target.value.trim() || undefined })} />
         )}
       </div>
@@ -89,11 +93,11 @@ export function HysteriaTransportFields({ section, value, onChange, hasBandwidth
             <div className="grid gap-3 sm:grid-cols-2">
               {quicNumbers.map(({ field, label, placeholder, hint }) => (
                 <Input key={field} id={`quic-${field}`} label={label} type="number" min={1} step={1} placeholder={placeholder}
-                  hint={hint} value={value.quic?.[field] ?? ''}
+                  tooltip={hint} value={value.quic?.[field] ?? ''}
                   onChange={e => updateQUIC({ [field]: e.target.value === '' ? undefined : e.target.valueAsNumber })} />
               ))}
               <Input id="quic-idle-timeout" label="Таймаут простоя QUIC" placeholder="30s" value={value.quic?.maxIdleTimeout ?? ''}
-                hint="Когда считать подключение потерянным, если по нему нет активности."
+                tooltip="Когда считать подключение потерянным, если по нему нет активности."
                 onChange={e => updateQUIC({ maxIdleTimeout: e.target.value.trim() || undefined })} />
             </div>
             <Toggle label="Отключить определение MTU" checked={!!value.quic?.disablePathMTUDiscovery}
@@ -114,13 +118,13 @@ function Toggle({ label, hint, checked, onChange, disabled }: {
   disabled?: boolean
 }) {
   return (
-    <label className="group flex items-start justify-between gap-5 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-[13px] text-sub has-[:disabled]:opacity-70">
-      <span className="font-medium text-text">{label}<span className="mt-1 block max-w-prose text-[12px] font-normal leading-relaxed text-dim">{hint}</span></span>
-      <span className="relative mt-0.5 shrink-0">
+    <div className="flex items-center justify-between gap-5 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-[13px] text-sub">
+      <span className="flex items-center gap-2 font-medium text-text">{label}<FieldHelp label={label} text={hint} /></span>
+      <label className="relative shrink-0">
         <input type="checkbox" role="switch" aria-label={label} className="peer sr-only" checked={checked} disabled={disabled}
           onChange={e => onChange(e.target.checked)} />
         <span aria-hidden="true" className="relative block h-6 w-11 rounded-full border border-white/15 bg-white/10 transition-colors after:absolute after:start-1 after:top-[3px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-accent peer-checked:after:translate-x-5 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent peer-disabled:opacity-50" />
-      </span>
-    </label>
+      </label>
+    </div>
   )
 }
