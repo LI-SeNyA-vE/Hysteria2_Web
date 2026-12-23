@@ -21,6 +21,7 @@ type NodeAgent struct {
 	mgr            *hysteria.Manager
 	lastVersion    int64
 	lastCertSHA256 string
+	lastPort       int
 }
 
 func NewNodeAgent(cfg *config.Config, mgr *hysteria.Manager) *NodeAgent {
@@ -65,7 +66,7 @@ func (a *NodeAgent) register(ctx context.Context) error {
 		Name:          name,
 		PublicIP:      a.cfg.PublicIP,
 		Hy2Port:       a.cfg.Hy2.Port,
-		Hy2Version:    "v2.9.3",
+		Hy2Version:    a.mgr.InstalledVersion(),
 		CertSHA256:    a.mgr.CertSHA256(),
 		CascadeTarget: a.cfg.CascadeTarget,
 	}
@@ -84,6 +85,8 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		Usage:        map[string]UsageStat{}, // трафик на ноде — TODO: pollOnce без DB
 		Logs:         a.mgr.LogBuf().Lines(),
 		PanelVersion: version.Version,
+		Hy2Version:   a.mgr.InstalledVersion(),
+		Hy2Port:      a.lastPort,
 	}
 	desired, err := a.post(ctx, "/api/node/heartbeat", req)
 	if err != nil {
@@ -109,6 +112,7 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 	log.Printf("nodeagent: применяю конфиг версии %d", desired.Version)
 
 	nc := hysteria.NodeConfig{
+		Port:          desired.ServerConfig.Port,
 		Users:         desired.ServerConfig.Users,
 		ObfsPassword:  desired.ServerConfig.ObfsPassword,
 		MasqueradeURL: desired.ServerConfig.MasqueradeURL,
@@ -124,6 +128,7 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 			Password:     desired.CascadeClient.Password,
 			ObfsPassword: desired.CascadeClient.ObfsPassword,
 			PinSHA256:    desired.CascadeClient.PinSHA256,
+			SNI:          desired.CascadeClient.SNI,
 		}
 	}
 	if err := a.mgr.ApplyNodeConfig(ctx, nc); err != nil {
@@ -131,6 +136,10 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 	}
 
 	a.lastVersion = desired.Version
+	a.lastPort = nc.Port
+	if a.lastPort == 0 {
+		a.lastPort = a.cfg.Hy2.Port
+	}
 	// Обновляем certSHA256 после возможной генерации
 	a.lastCertSHA256 = a.mgr.CertSHA256()
 	return nil

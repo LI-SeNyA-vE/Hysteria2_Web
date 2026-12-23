@@ -45,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 		r.Use(jwtMiddleware(s.auth))
 
 		r.Get("/api/users", s.handleListUsers)
+		r.Get("/api/users/{id}/connection", s.handleGetUserConnection)
 		r.Post("/api/users", s.handleCreateUser)
 		r.Put("/api/users/{id}", s.handleUpdateUser)
 		r.Delete("/api/users/{id}", s.handleDeleteUser)

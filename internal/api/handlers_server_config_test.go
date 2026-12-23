@@ -1,0 +1,94 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"hysteria2-web/internal/auth"
+	"hysteria2-web/internal/cluster"
+	"hysteria2-web/internal/db"
+	"hysteria2-web/internal/models"
+)
+
+func TestServerSettingsAreIsolated(t *testing.T) {
+	d, err := db.Open("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		models.SettingObfsPassword: "old-obfs", models.SettingBandwidthUp: "50 mbps",
+	} {
+		if err := d.SetSetting(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := models.Server{Name: "one", Role: models.RoleNode1, PublicIP: "192.0.2.1", Hy2Port: 8443, CertSHA256: "first-pin"}
+	two := models.Server{Name: "two", Role: models.RoleNode1, PublicIP: "192.0.2.2", Hy2Port: 443, CertSHA256: "second-pin", BandwidthUp: "70 mbps"}
+	user := models.User{Name: "alice", UUID: "test-alice", Password: "sample", IsActive: true}
+	for _, record := range []any{&one, &two, &user} {
+		if err := d.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Model(&user).Update("server_id", one.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := auth.Bootstrap(d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.IssueToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := cluster.NewRegistry(d)
+	handler := NewServer(a, d, false, nil, reg, nil).Handler()
+	request := func(method, path, body string, authenticated bool, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if authenticated {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	configPath := fmt.Sprintf("/api/servers/%d/config", one.ID)
+	request(http.MethodPut, configPath, `{"port":9443}`, false, http.StatusUnauthorized)
+	request(http.MethodPut, configPath, `{"port":65536}`, true, http.StatusBadRequest)
+	oldOne := reg.BuildDesiredConfig(one.Role, one.Name)
+	oldTwo := reg.BuildDesiredConfig(two.Role, two.Name)
+	request(http.MethodPut, configPath, `{"port":9443,"obfsPassword":"","masqueradeUrl":"","bandwidthUp":"","sni":"vpn.example.com"}`, true, http.StatusNoContent)
+	nextOne := reg.BuildDesiredConfig(one.Role, one.Name)
+	nextTwo := reg.BuildDesiredConfig(two.Role, two.Name)
+	if nextOne.ServerConfig.Port != 9443 || nextOne.ServerConfig.ObfsPassword != "" ||
+		nextOne.ServerConfig.BandwidthUp != "" || nextOne.ServerConfig.MasqueradeURL != "" || nextOne.Version == oldOne.Version {
+		t.Fatal("edited server did not receive its own configuration")
+	}
+	if nextTwo.ServerConfig.Port != 443 || nextTwo.ServerConfig.ObfsPassword != "old-obfs" ||
+		nextTwo.ServerConfig.BandwidthUp != "70 mbps" || nextTwo.Version != oldTwo.Version {
+		t.Fatal("another server's settings changed")
+	}
+	request(http.MethodPut, configPath, `{"bandwidthDown":"100 mbps"}`, true, http.StatusNoContent)
+	if reg.BuildDesiredConfig(one.Role, one.Name).Version == nextOne.Version {
+		t.Fatal("changing bandwidth alone must trigger a new revision")
+	}
+	rec := request(http.MethodGet, fmt.Sprintf("/api/users/%d/connection", user.ID), "", true, http.StatusOK)
+	var profile struct{ URI string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	link, err := url.Parse(profile.URI)
+	if err != nil || link.Host != "192.0.2.1:9443" || link.Query().Get("sni") != "vpn.example.com" ||
+		link.Query().Get("pinSHA256") != "first-pin" || link.Query().Has("obfs") {
+		t.Fatal("profile does not use the assigned server settings")
+	}
+}

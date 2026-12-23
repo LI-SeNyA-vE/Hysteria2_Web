@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, QrCode, Copy, Check, Users as UsersIcon, Search } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { getUsers, createUser, deleteUser, toggleUser } from '@/api/users'
-import { getHysteriaConfig } from '@/api/hysteria'
+import { getUsers, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
 import { getServers } from '@/api/servers'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { Progress } from '@/components/ui/progress'
 import { Dialog } from '@/components/ui/dialog'
 import { formatBytes, formatExpiry, copyToClipboard } from '@/lib/utils'
-import type { CreateUserRequest, User } from '@/types'
+import type { CreateUserRequest, Server, User } from '@/types'
 
 const TABLE_BOX = {
   borderRadius: 16,
@@ -29,26 +28,26 @@ export function Users() {
   const [uriCopied, setUriCopied]   = useState(false)
 
   const { data: users = [] }  = useQuery({ queryKey: ['users'],           queryFn: getUsers,           placeholderData: [] })
-  const { data: config }      = useQuery({ queryKey: ['hysteria-config'],  queryFn: getHysteriaConfig  })
-  const { data: servers = [] } = useQuery({ queryKey: ['servers'],         queryFn: getServers,         placeholderData: [] })
-
-  const mainServer = servers.find(s => s.role === 'main' || s.role === 'main_node1')
-
-  const buildUri = (user: User) => {
-    const ip   = mainServer?.publicIp  ?? 'YOUR_IP'
-    const port = config?.port          ?? 443
-    const obfs = config?.obfsPassword  ?? ''
-    const pin  = config?.certSha256    ?? ''
-    const sni  = config?.sni           ?? ''
-
-    const parts: string[] = []
-    if (obfs) { parts.push('obfs=salamander'); parts.push(`obfs-password=${encodeURIComponent(obfs)}`) }
-    if (pin)  parts.push(`pinSHA256=${pin}`)   // колонки не кодируем — hysteria2 ожидает AA:BB:CC
-    if (sni)  parts.push(`sni=${encodeURIComponent(sni)}`)
-    parts.push('insecure=1')
-
-    return `hysteria2://${encodeURIComponent(user.name)}:${encodeURIComponent(user.password)}@${ip}:${port}?${parts.join('&')}#${encodeURIComponent(user.name)}`
-  }
+  const { data: servers = [] } = useQuery({ queryKey: ['servers'], queryFn: getServers, placeholderData: [] })
+  const vpnServers = servers.filter(server => server.role === 'main_node1' || server.role === 'node1')
+  const connection = useQuery({
+    queryKey: ['user-connection', qrUser?.id],
+    queryFn: () => getUserConnection(qrUser!.id),
+    enabled: !!qrUser,
+    staleTime: 0,
+    gcTime: 0,
+  })
+  const copyMut = useMutation({
+    mutationFn: async (id: number) => {
+      const { uri } = await getUserConnection(id)
+      await copyToClipboard(uri)
+      return id
+    },
+    onSuccess: id => {
+      setCopiedId(id)
+      setTimeout(() => setCopiedId(null), 2000)
+    },
+  })
 
   const createMut = useMutation({
     mutationFn: createUser,
@@ -65,14 +64,8 @@ export function Users() {
 
   const filtered = users.filter(u => u.name.toLowerCase().includes(search.toLowerCase()))
 
-  const handleCopy = async (user: User) => {
-    await copyToClipboard(buildUri(user))
-    setCopiedId(user.id)
-    setTimeout(() => setCopiedId(null), 2000)
-  }
-
-  const handleUriCopy = async (user: User) => {
-    await copyToClipboard(buildUri(user))
+  const handleUriCopy = async (uri: string) => {
+    await copyToClipboard(uri)
     setUriCopied(true)
     setTimeout(() => setUriCopied(false), 2000)
   }
@@ -179,7 +172,7 @@ export function Users() {
                       style={{ paddingLeft: 8, paddingRight: 24, borderRadius: isLast ? '0 0 16px 0' : undefined }}
                     >
                       <div className="flex items-center gap-0.5 justify-end">
-                        <Button variant="ghost" size="icon" onClick={() => handleCopy(user)}>
+                        <Button variant="ghost" size="icon" disabled={copyMut.isPending} onClick={() => copyMut.mutate(user.id)}>
                           {copiedId === user.id
                             ? <Check className="w-4 h-4 text-success" />
                             : <Copy className="w-4 h-4" />}
@@ -205,7 +198,9 @@ export function Users() {
         </table>
       </div>
 
+      {copyMut.isError && <p role="alert" className="mt-4 text-[13px] text-danger">{copyMut.error.message}</p>}
       <CreateUserDialog
+        servers={vpnServers}
         open={createOpen} onClose={() => setCreateOpen(false)}
         onSubmit={d => createMut.mutate(d)}
         loading={createMut.isPending} error={createMut.error?.message}
@@ -213,8 +208,10 @@ export function Users() {
 
       {/* QR-диалог */}
       <Dialog open={!!qrUser} onClose={() => setQrUser(null)} title="Подключение" description={qrUser?.name ?? ''}>
-        {qrUser && (() => {
-          const uri = buildUri(qrUser)
+        {qrUser && connection.isFetching && <p className="text-[13px] text-dim">Загружаем профиль…</p>}
+        {qrUser && connection.isError && <p role="alert" className="text-[13px] text-danger">{connection.error.message}</p>}
+        {qrUser && connection.data && !connection.isFetching && !connection.isError && (() => {
+          const { uri } = connection.data
           return (
             <div className="space-y-4">
               {/* QR */}
@@ -233,7 +230,7 @@ export function Users() {
               </div>
 
               {/* Кнопка копирования */}
-              <Button className="w-full" onClick={() => handleUriCopy(qrUser)}>
+              <Button className="w-full" onClick={() => handleUriCopy(uri)}>
                 {uriCopied
                   ? <><Check className="w-4 h-4" /> Скопировано</>
                   : <><Copy className="w-4 h-4" /> Скопировать URI</>}
@@ -262,14 +259,16 @@ function Th({ children, first, last }: { children: React.ReactNode; first?: bool
   )
 }
 
-function CreateUserDialog({ open, onClose, onSubmit, loading, error }: {
+function CreateUserDialog({ open, onClose, onSubmit, loading, error, servers }: {
   open: boolean; onClose: () => void
   onSubmit: (d: CreateUserRequest) => void
-  loading: boolean; error?: string
+  loading: boolean; error?: string; servers: Server[]
 }) {
   const [name, setName]     = useState('')
   const [traffic, setTraff] = useState('0')
   const [days, setDays]     = useState('')
+  const [selectedServer, setSelectedServer] = useState(0)
+  const serverId = servers.find(server => server.id === selectedServer)?.id ?? servers[0]?.id
 
   return (
     <Dialog open={open} onClose={onClose} title="Новый пользователь" description="Пароль генерируется автоматически">
@@ -285,15 +284,22 @@ function CreateUserDialog({ open, onClose, onSubmit, loading, error }: {
           type="number" min="1" placeholder="30"
           value={days} onChange={e => setDays(e.target.value)}
         />
+        <label className="block text-[13px] text-sub">
+          VPN-сервер
+          <select className="mt-2 w-full rounded-xl bg-[#25252d] p-3" value={serverId ?? ''} onChange={event => setSelectedServer(Number(event.target.value))}>
+            {!serverId && <option value="">Нет доступных серверов</option>}
+            {servers.map(server => <option key={server.id} value={server.id}>{server.displayName || server.name} · {server.publicIp}</option>)}
+          </select>
+        </label>
         {error && <p className="text-[12px] text-danger">{error}</p>}
         <div className="flex gap-2 pt-1">
           <Button variant="outline" className="flex-1" onClick={onClose}>Отмена</Button>
-          <Button className="flex-1" loading={loading} disabled={!name.trim()}
-            onClick={() => onSubmit({
+          <Button className="flex-1" loading={loading} disabled={!name.trim() || !serverId}
+            onClick={() => serverId && onSubmit({
               name: name.trim(),
               trafficLimitGb: parseFloat(traffic) || 0,
               expireDays: days ? parseInt(days) : null,
-              serverId: 1,
+              serverId,
             })}>
             Создать
           </Button>

@@ -25,8 +25,8 @@ func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
 			Salamander: salamaYAML{Password: cc.ObfsPassword},
 		},
 		TLS: clientTLSYAML{
-			PinSHA256: cc.PinSHA256,
-			Insecure:  true,
+			PinSHA256: cc.PinSHA256, SNI: cc.SNI,
+			Insecure: true,
 		},
 		Socks5: socks5ListenYAML{Listen: "127.0.0.1:1080"},
 	}
@@ -48,6 +48,7 @@ type clientYAML struct {
 }
 
 type clientTLSYAML struct {
+	SNI       string `yaml:"sni,omitempty"`
 	PinSHA256 string `yaml:"pinSHA256"`
 	Insecure  bool   `yaml:"insecure"`
 }
@@ -57,8 +58,11 @@ type socks5ListenYAML struct {
 }
 
 // buildServerYAMLFromConfig генерирует server.yaml из переданных параметров (без DB).
-func (m *Manager) buildServerYAMLFromConfig(users map[string]string, obfsPassword, masqURL, statsSecret, bwUp, bwDown string, outbound *outboundCfg) error {
-	cfg := buildCfg(m.effectivePort(),
+func (m *Manager) buildServerYAMLFromConfig(port int, users map[string]string, obfsPassword, masqURL, statsSecret, bwUp, bwDown string, outbound *outboundCfg) error {
+	if port == 0 {
+		port = m.port
+	}
+	cfg := buildCfg(port,
 		filepath.Join(m.dataDir, "cert.pem"),
 		filepath.Join(m.dataDir, "key.pem"),
 		obfsPassword, masqURL, statsSecret, bwUp, bwDown, users, outbound)
@@ -86,14 +90,10 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 		userMap[u.Name] = u.Password
 	}
 
-	obfs, _ := m.db.GetSetting(models.SettingObfsPassword)
-	masq, _ := m.db.GetSettingOrDefault(models.SettingMasqueradeURL, "https://news.ycombinator.com/")
+	c := m.GetConfig()
 	secret, _ := m.db.GetSetting(models.SettingStatsSecret)
-	bwUp, _ := m.db.GetSetting(models.SettingBandwidthUp)
-	bwDown, _ := m.db.GetSetting(models.SettingBandwidthDown)
-
-	cfg := buildCfg(m.effectivePort(), filepath.Join(m.dataDir, "cert.pem"), filepath.Join(m.dataDir, "key.pem"),
-		obfs, masq, secret, bwUp, bwDown, userMap, outbound)
+	cfg := buildCfg(c.Port, filepath.Join(m.dataDir, "cert.pem"), filepath.Join(m.dataDir, "key.pem"),
+		c.ObfsPassword, c.MasqueradeURL, secret, c.BandwidthUp, c.BandwidthDown, userMap, outbound)
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -110,7 +110,7 @@ type serverYAML struct {
 	Obfs         *obfsYAML      `yaml:"obfs,omitempty"`
 	Auth         authYAML       `yaml:"auth"`
 	Bandwidth    *bandwidthYAML `yaml:"bandwidth,omitempty"`
-	Masquerade   masqYAML       `yaml:"masquerade"`
+	Masquerade   *masqYAML      `yaml:"masquerade,omitempty"`
 	TrafficStats statsYAML      `yaml:"trafficStats"`
 	Outbounds    []outboundYAML `yaml:"outbounds,omitempty"`
 	ACL          *aclYAML       `yaml:"acl,omitempty"`
@@ -179,16 +179,15 @@ func buildCfg(port int, certPath, keyPath, obfs, masqURL, statsSecret, bwUp, bwD
 			Type:     "userpass",
 			UserPass: users,
 		},
-		Masquerade: masqYAML{
-			Type:  "proxy",
-			Proxy: masqProxy{URL: masqURL, RewriteHost: true},
-		},
 		TrafficStats: statsYAML{
 			Listen: "127.0.0.1:9999",
 			Secret: statsSecret,
 		},
 	}
 
+	if masqURL != "" {
+		cfg.Masquerade = &masqYAML{Type: "proxy", Proxy: masqProxy{URL: masqURL, RewriteHost: true}}
+	}
 	if obfs != "" {
 		cfg.Obfs = &obfsYAML{
 			Type:       "salamander",

@@ -5,10 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
+	"encoding/json"
 	"log"
-	"sort"
-	"strings"
+	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -84,6 +84,12 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	if req.PanelVersion != "" && req.PanelVersion != s.PanelVersion {
 		updates["panel_version"] = req.PanelVersion
 	}
+	if req.Hy2Version != "" && req.Hy2Version != s.Hy2Version {
+		updates["hy2_version"] = req.Hy2Version
+	}
+	if req.Hy2Port > 0 && req.Hy2Port <= 65535 && req.Hy2Port != s.Hy2Port && req.Running {
+		updates["hy2_port"] = req.Hy2Port
+	}
 	r.db.Model(&s).Updates(updates)
 
 	// Сохраняем логи ноды в памяти (обрезаем до maxNodeLogLines)
@@ -117,18 +123,10 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 // buildDesiredConfig формирует конфиг, который нода должна применить.
 // serverName — уникальное имя ноды (hostname), нужно для поиска её CascadeTarget.
 func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig {
-	obfs, _ := r.db.GetSetting(models.SettingObfsPassword)
-	globalMasq, _ := r.db.GetSettingOrDefault(models.SettingMasqueradeURL, "https://news.ycombinator.com/")
-	globalBwUp, _ := r.db.GetSetting(models.SettingBandwidthUp)
-	globalBwDown, _ := r.db.GetSetting(models.SettingBandwidthDown)
 	statsSecret, _ := r.db.GetSetting(models.SettingStatsSecret)
-
-	// Ищем запись сервера для per-node override'ов
 	var srvRecord models.Server
 	_ = r.db.Where("name = ?", serverName).First(&srvRecord).Error
-	masq := firstNonEmpty(srvRecord.MasqueradeURL, globalMasq)
-	bwUp := firstNonEmpty(srvRecord.BandwidthUp, globalBwUp)
-	bwDown := firstNonEmpty(srvRecord.BandwidthDown, globalBwDown)
+	config := r.db.HysteriaConfig(srvRecord)
 
 	// Каскадные учётные данные — генерируются один раз и хранятся в Settings.
 	cascadeUser, cascadePass := r.ensureCascadeCredentials()
@@ -153,7 +151,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		for _, u := range activeUsers {
 			users[u.Name] = u.Password
 		}
-		cascadeClient = r.buildCascadeClientForNode1(srvRecord.CascadeTarget, cascadeUser, cascadePass, obfs)
+		cascadeClient = r.buildCascadeClientForNode1(srvRecord.CascadeTarget, cascadeUser, cascadePass)
 		// Не запускаем hysteria без юзеров — он отказывается стартовать с пустым userpass
 		if len(users) == 0 {
 			runNode = false
@@ -170,13 +168,20 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		}
 	}
 
+	if role == models.RoleMainNode1 {
+		if stopped, _ := r.db.GetSetting(models.SettingHy2ManualStop); stopped == "1" {
+			runNode = false
+		}
+	}
+
 	serverCfg := NodeServerConfig{
-		ObfsPassword:  obfs,
-		MasqueradeURL: masq,
+		Port:          config.Port,
+		ObfsPassword:  config.ObfsPassword,
+		MasqueradeURL: config.MasqueradeURL,
 		StatsSecret:   statsSecret,
 		Users:         users,
-		BandwidthUp:   bwUp,
-		BandwidthDown: bwDown,
+		BandwidthUp:   config.BandwidthUp,
+		BandwidthDown: config.BandwidthDown,
 	}
 
 	desiredVer, _ := r.db.GetSetting(models.SettingDesiredNodeVersion)
@@ -187,13 +192,16 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		Run:                 runNode,
 		DesiredPanelVersion: desiredVer,
 	}
-	desired.Version = configVersion(serverCfg, cascadeClient)
+	desired.Version = configVersion(serverCfg, cascadeClient, runNode)
 	return desired
 }
 
 // buildCascadeClientForNode1 возвращает CascadeClientConfig для node1→node2.
-// cascadeTarget — конкретное имя node2; если пусто — используется первая доступная.
-func (r *Registry) buildCascadeClientForNode1(cascadeTarget, cascadeUser, cascadePass, obfs string) *CascadeClientConfig {
+// cascadeTarget — имя node2, пустая строка для автовыбора или @direct для прямого выхода.
+func (r *Registry) buildCascadeClientForNode1(cascadeTarget, cascadeUser, cascadePass string) *CascadeClientConfig {
+	if cascadeTarget == "@direct" {
+		return nil
+	}
 	var node2 models.Server
 	var err error
 	if cascadeTarget != "" {
@@ -207,12 +215,14 @@ func (r *Registry) buildCascadeClientForNode1(cascadeTarget, cascadeUser, cascad
 	if node2.CertSHA256 == "" {
 		return nil // ещё нет сертификата
 	}
+	config := r.db.HysteriaConfig(node2)
 	return &CascadeClientConfig{
-		ServerAddr:   fmt.Sprintf("%s:%d", node2.PublicIP, node2.Hy2Port),
+		ServerAddr:   net.JoinHostPort(node2.PublicIP, strconv.Itoa(config.Port)),
 		UserName:     cascadeUser,
 		Password:     cascadePass,
-		ObfsPassword: obfs,
+		ObfsPassword: config.ObfsPassword,
 		PinSHA256:    node2.CertSHA256,
+		SNI:          config.SNI,
 	}
 }
 
@@ -248,13 +258,6 @@ func (r *Registry) GetNodeLogs(name string) []string {
 	return out
 }
 
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
@@ -262,20 +265,13 @@ func randomHex(n int) string {
 }
 
 // configVersion вычисляет детерминированный хэш конфига — меняется только при изменении контента.
-func configVersion(cfg NodeServerConfig, cascade *CascadeClientConfig) int64 {
-	var sb strings.Builder
-	keys := make([]string, 0, len(cfg.Users))
-	for k := range cfg.Users {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		sb.WriteString(k + "=" + cfg.Users[k] + ";")
-	}
-	sb.WriteString(cfg.ObfsPassword + "|" + cfg.MasqueradeURL + "|" + cfg.StatsSecret)
-	if cascade != nil {
-		sb.WriteString("|cascade:" + cascade.ServerAddr + ":" + cascade.UserName)
-	}
-	h := sha256.Sum256([]byte(sb.String()))
+func configVersion(cfg NodeServerConfig, cascade *CascadeClientConfig, run bool) int64 {
+	// JSON preserves field boundaries and serializes the user map in key order.
+	data, _ := json.Marshal(struct {
+		Server  NodeServerConfig
+		Cascade *CascadeClientConfig
+		Run     bool
+	}{cfg, cascade, run})
+	h := sha256.Sum256(data)
 	return int64(binary.LittleEndian.Uint64(h[:8]))
 }

@@ -1,4 +1,4 @@
-import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { Login } from '@/pages/Login'
 import { Dashboard } from '@/pages/Dashboard'
@@ -7,7 +7,6 @@ import { Users } from '@/pages/Users'
 import { Subscriptions } from '@/pages/Subscriptions'
 import { Cascade } from '@/pages/Cascade'
 import { Logs } from '@/pages/Logs'
-import { Settings } from '@/pages/Settings'
 
 const router = createBrowserRouter([
   { path: '/login', element: <Login /> },
@@ -21,7 +20,7 @@ const router = createBrowserRouter([
       { path: 'subscriptions',        element: <Subscriptions /> },
       { path: 'cascade',              element: <Cascade />      },
       { path: 'logs',                 element: <Logs />         },
-      { path: 'settings',             element: <Settings />     },
+      { path: 'settings',             element: <Navigate to="/servers" replace />     },
     ],
   },
 ])

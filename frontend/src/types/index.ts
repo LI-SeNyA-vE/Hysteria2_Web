@@ -75,12 +75,6 @@ export interface CreateSubscriptionRequest {
   name: string
 }
 
-export interface NodeConfig {
-  bandwidthUp: string
-  bandwidthDown: string
-  masqueradeUrl: string
-}
-
 export interface HysteriaConfig {
   port: number
   obfsPassword: string

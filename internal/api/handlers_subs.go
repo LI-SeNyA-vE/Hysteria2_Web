@@ -108,23 +108,11 @@ func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var server models.Server
-	if err := s.db.First(&server, user.ServerID).Error; err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "сервер пользователя не найден")
+	uri, err := s.userConnection(r, user, sub.Name)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-
-	obfsPassword, _ := s.db.GetSetting(models.SettingObfsPassword)
-
-	uri := subutil.BuildURI(subutil.URIConfig{
-		UserName:     user.Name,
-		UserPassword: user.Password,
-		PublicIP:     server.PublicIP,
-		Hy2Port:      server.Hy2Port,
-		ObfsPassword: obfsPassword,
-		CertSHA256:   server.CertSHA256,
-		Label:        sub.Name,
-	})
 
 	now := time.Now()
 	s.db.Model(&sub).Update("last_accessed_at", &now)
@@ -132,4 +120,50 @@ func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(subutil.EncodeBase64([]string{uri})))
+}
+
+// userConnection builds a profile using the server assigned to the user.
+func (s *Server) userConnection(r *http.Request, user models.User, label string) (string, error) {
+	var server models.Server
+	query := s.db.WithContext(r.Context())
+	var err error
+	if user.ServerID == 0 {
+		err = query.Where("name = ? AND role = ?", "main", models.RoleMainNode1).First(&server).Error
+	} else {
+		err = query.First(&server, user.ServerID).Error
+	}
+	if err != nil || (server.Role != models.RoleMainNode1 && server.Role != models.RoleNode1) {
+		return "", errors.New("сервер VPN пользователя не найден")
+	}
+	c := s.db.HysteriaConfig(server)
+	if server.Role == models.RoleMainNode1 && s.manager != nil {
+		c.CertSHA256 = s.manager.CertSHA256()
+	}
+	if c.CertSHA256 == "" || c.Port == 0 || server.PublicIP == "" {
+		return "", errors.New("сервер ещё не сообщил адрес или отпечаток сертификата")
+	}
+	return subutil.BuildURI(subutil.URIConfig{
+		UserName: user.Name, UserPassword: user.Password, PublicIP: server.PublicIP,
+		Hy2Port: c.Port, ObfsPassword: c.ObfsPassword, CertSHA256: c.CertSHA256, SNI: c.SNI, Label: label,
+	}), nil
+}
+
+func (s *Server) handleGetUserConnection(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id == 0 {
+		writeErr(w, http.StatusBadRequest, "неверный ID пользователя")
+		return
+	}
+	var user models.User
+	if err := s.db.WithContext(r.Context()).First(&user, id).Error; err != nil {
+		writeErr(w, http.StatusNotFound, "пользователь не найден")
+		return
+	}
+	uri, err := s.userConnection(r, user, user.Name)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"uri": uri})
 }

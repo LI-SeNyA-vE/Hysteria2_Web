@@ -73,7 +73,8 @@ func main() {
 		if d != nil {
 			// Авто-старт: запускаем если не было явной остановки пользователем ("0").
 			// Пустая строка = первый запуск / переустановка → тоже пробуем стартовать.
-			if stopped, _ := d.GetSetting(models.SettingHy2Running); stopped != "0" {
+			manualStop, _ := d.GetSetting(models.SettingHy2ManualStop)
+			if stopped, _ := d.GetSetting(models.SettingHy2Running); stopped != "0" && manualStop != "1" {
 				if err := mgr.Start(); err != nil {
 					log.Printf("авто-старт hysteria2 пропущен: %v", err)
 				}
@@ -102,6 +103,7 @@ func main() {
 					return
 				}
 				nc := hysteria.NodeConfig{
+					Port:          desired.ServerConfig.Port,
 					Users:         desired.ServerConfig.Users,
 					ObfsPassword:  desired.ServerConfig.ObfsPassword,
 					MasqueradeURL: desired.ServerConfig.MasqueradeURL,
@@ -117,6 +119,7 @@ func main() {
 						Password:     desired.CascadeClient.Password,
 						ObfsPassword: desired.CascadeClient.ObfsPassword,
 						PinSHA256:    desired.CascadeClient.PinSHA256,
+						SNI:          desired.CascadeClient.SNI,
 					}
 				}
 				if err := mgr.ApplyNodeConfig(ctx, nc); err != nil {

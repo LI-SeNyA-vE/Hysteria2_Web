@@ -14,3 +14,5 @@ export const deleteUser = (id: number) =>
 
 export const toggleUser = (id: number, active: boolean) =>
   apiFetch<User>(`/users/${id}`, { method: 'PUT', body: JSON.stringify({ isActive: active }) })
+
+export const getUserConnection = (id: number) => apiFetch<{ uri: string }>(`/users/${id}/connection`)

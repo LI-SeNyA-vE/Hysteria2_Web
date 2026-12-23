@@ -21,16 +21,19 @@ type Server struct {
 	PanelURL     string `gorm:"column:panel_url"`
 	Hy2Port      int    `gorm:"column:hy2_port"`
 	Hy2Version   string `gorm:"column:hy2_version"`
-	Hy2Running   bool   `gorm:"column:hy2_running"`  // последнее известное состояние hysteria2
+	Hy2Running   bool   `gorm:"column:hy2_running"` // последнее известное состояние hysteria2
 	PanelVersion string `gorm:"column:panel_version"`
 	CertSHA256   string `gorm:"column:cert_sha256"`
 	// CascadeTarget — имя (Name) ноды node2, через которую этот node1 выходит в интернет.
-	// Пусто = использовать первую доступную node2.
+	// Пусто = использовать первую доступную node2, @direct = прямой выход.
 	CascadeTarget string `gorm:"column:cascade_target"`
-	// Per-node overrides: пусто = используется глобальное значение из таблицы Setting.
-	BandwidthUp   string `gorm:"column:bandwidth_up"`
-	BandwidthDown string `gorm:"column:bandwidth_down"`
-	MasqueradeURL string `gorm:"column:masquerade_url"`
+	// ConfigPort marks settings saved for this server. Zero reads legacy defaults.
+	ConfigPort    int        `gorm:"column:config_port"`
+	ObfsPassword  string     `gorm:"column:obfs_password"`
+	SNI           string     `gorm:"column:sni"`
+	BandwidthUp   string     `gorm:"column:bandwidth_up"`
+	BandwidthDown string     `gorm:"column:bandwidth_down"`
+	MasqueradeURL string     `gorm:"column:masquerade_url"`
 	LastSeenAt    *time.Time `gorm:"column:last_seen_at"`
 	CreatedAt     time.Time
 }
@@ -67,18 +70,19 @@ type Setting struct {
 
 // Ключи таблицы Setting.
 const (
-	SettingAdminPasswordHash = "admin_password_hash"
-	SettingJWTSecret         = "jwt_secret"
-	SettingNodeToken         = "node_token"
-	SettingObfsPassword      = "obfs_password"
-	SettingMasqueradeURL     = "masquerade_url"
-	SettingCascadeUser       = "cascade_user"
-	SettingCascadePassword   = "cascade_password"
-	SettingHy2Running        = "hy2_running"    // желаемое состояние: "1"/"0"
-	SettingStatsSecret       = "stats_secret"   // секрет Traffic Stats API hysteria2
-	SettingBandwidthUp       = "bandwidth_up"   // лимит исходящего, напр. "100 mbps"
-	SettingBandwidthDown     = "bandwidth_down" // лимит входящего, напр. "1 gbps"
-	SettingHy2Port              = "hy2_port"              // UDP-порт hysteria2 (override panel.yaml)
-	SettingSNI                  = "sni"                   // SNI для клиентских URI, напр. "yandex.ru"
-	SettingDesiredNodeVersion   = "desired_node_version"  // версия панели, которую должны запускать ноды
+	SettingAdminPasswordHash  = "admin_password_hash"
+	SettingJWTSecret          = "jwt_secret"
+	SettingNodeToken          = "node_token"
+	SettingObfsPassword       = "obfs_password"
+	SettingMasqueradeURL      = "masquerade_url"
+	SettingCascadeUser        = "cascade_user"
+	SettingCascadePassword    = "cascade_password"
+	SettingHy2Running         = "hy2_running" // желаемое состояние: "1"/"0"
+	SettingHy2ManualStop      = "hy2_manual_stop"
+	SettingStatsSecret        = "stats_secret"         // секрет Traffic Stats API hysteria2
+	SettingBandwidthUp        = "bandwidth_up"         // лимит исходящего, напр. "100 mbps"
+	SettingBandwidthDown      = "bandwidth_down"       // лимит входящего, напр. "1 gbps"
+	SettingHy2Port            = "hy2_port"             // UDP-порт hysteria2 (override panel.yaml)
+	SettingSNI                = "sni"                  // SNI для клиентских URI, напр. "yandex.ru"
+	SettingDesiredNodeVersion = "desired_node_version" // версия панели, которую должны запускать ноды
 )

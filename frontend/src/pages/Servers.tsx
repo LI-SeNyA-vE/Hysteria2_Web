@@ -5,6 +5,7 @@ import { getServers, getServerLogs, pushNodeUpdate, updateServerName } from '@/a
 import { getPanelLogs } from '@/api/logs'
 import { getSettings } from '@/api/settings'
 import { Input } from '@/components/ui/input'
+import { ServerHysteriaSettings } from '@/components/ServerHysteriaSettings'
 import { LogLine } from '@/components/LogLine'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -164,7 +165,8 @@ export function Servers() {
       </div>
 
       <ServerDetailDialog
-        server={detailServer}
+        key={detailServer?.id}
+        server={servers.find(s => s.id === detailServer?.id) ?? null}
         onClose={() => setDetailServer(null)}
         onOpenLogs={s => { setDetailServer(null); setLogsServer(s) }}
         onRenamed={() => qc.invalidateQueries({ queryKey: ['servers'] })}
@@ -184,6 +186,7 @@ function ServerDetailDialog({
   onOpenLogs: (s: ServerType) => void
   onRenamed: () => void
 }) {
+  const [section, setSection] = useState<'overview' | 'settings'>('overview')
   const [editName, setEditName] = useState('')
   const [nameSaved, setNameSaved] = useState(false)
 
@@ -210,7 +213,15 @@ function ServerDetailDialog({
       onClose={onClose}
       title={server.displayName || server.name}
       description={`${ROLE_RU[server.role]} · ${server.publicIp}`}
+      className="max-w-2xl max-h-[90dvh] overflow-y-auto"
     >
+      {server.role !== 'main' && (
+        <div className="mb-5 flex flex-wrap gap-2" aria-label="Разделы сервера">
+          <Button size="sm" variant={section === 'overview' ? 'default' : 'outline'} aria-pressed={section === 'overview'} onClick={() => setSection('overview')}>Обзор</Button>
+          <Button size="sm" variant={section === 'settings' ? 'default' : 'outline'} aria-pressed={section === 'settings'} onClick={() => setSection('settings')}>Настройки Hysteria2</Button>
+        </div>
+      )}
+      {section === 'settings' && server.role !== 'main' ? <ServerHysteriaSettings server={server} /> : (
       <div className="space-y-5">
 
         {/* Переименование */}
@@ -266,6 +277,7 @@ function ServerDetailDialog({
           <ScrollText className="w-3.5 h-3.5" /> Логи
         </Button>
       </div>
+      )}
     </Dialog>
   )
 }
@@ -286,18 +298,20 @@ function ConnectNodeBlock({
   })
 
   const [selectedRole, setSelectedRole] = useState<'node2' | 'node1'>('node2')
-  const [cascadeTarget, setCascadeTarget] = useState('')
-
-  const panelUrl = window.location.origin
+  const [cascadeTarget, setCascadeTarget] = useState('@direct')
+  const [panelUrl, setPanelUrl] = useState(() =>
+    isRemotePanelUrl(window.location.origin) ? window.location.origin : '',
+  )
   const nodeToken = settings?.nodeToken ?? ''
   const node2Servers = servers.filter(s => s.role === 'node2')
 
   const INSTALL_URL = 'https://github.com/LI-SeNyA-vE/Hysteria2_Web/releases/latest/download/install.sh'
+  const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
   const envParts = [
     `PANEL_ROLE=${selectedRole}`,
-    `PANEL_MAIN_URL=${panelUrl}`,
-    nodeToken ? `PANEL_NODE_TOKEN=${nodeToken}` : 'PANEL_NODE_TOKEN=<загрузка...>',
-    selectedRole === 'node1' && cascadeTarget ? `PANEL_CASCADE_TARGET=${cascadeTarget}` : null,
+    `PANEL_MAIN_URL=${quote(panelUrl.trim())}`,
+    nodeToken ? `PANEL_NODE_TOKEN=${quote(nodeToken)}` : 'PANEL_NODE_TOKEN=<загрузка...>',
+    selectedRole === 'node1' && cascadeTarget ? `PANEL_CASCADE_TARGET=${quote(cascadeTarget)}` : null,
   ].filter(Boolean).join(' ')
   const installCmd = `curl -fsSL ${INSTALL_URL} | sudo env ${envParts} bash`
 
@@ -329,7 +343,7 @@ function ConnectNodeBlock({
                 {(['node2', 'node1'] as const).map(role => (
                   <button
                     key={role}
-                    onClick={() => { setSelectedRole(role); setCascadeTarget('') }}
+                    onClick={() => { setSelectedRole(role); setCascadeTarget('@direct') }}
                     className="px-4 py-1.5 rounded-lg text-[13px] font-medium transition-colors"
                     style={selectedRole === role ? {
                       background: 'rgba(255,255,255,0.12)',
@@ -350,37 +364,49 @@ function ConnectNodeBlock({
             {/* Cascade target (только для node1) */}
             {selectedRole === 'node1' && (
               <div>
-                <p className="text-[12px] text-dim mb-2">Каскад через (node2)</p>
-                {node2Servers.length === 0 ? (
-                  <p className="text-[12px]" style={{ color: '#f59e0b' }}>
-                    Сначала установите хотя бы один node2, затем вернитесь сюда
-                  </p>
-                ) : (
-                  <select
-                    value={cascadeTarget}
-                    onChange={e => setCascadeTarget(e.target.value)}
-                    className="w-full rounded-xl px-4 py-2.5 text-[13px] text-sub outline-none"
-                    style={{
-                      background: 'rgba(255,255,255,0.04)',
-                      boxShadow: '0 0 0 1px rgba(255,255,255,0.08)',
-                      color: 'inherit',
-                    }}
-                  >
-                    <option value="">Первый доступный node2</option>
-                    {node2Servers.map(s => (
-                      <option key={s.id} value={s.name}>{s.name} ({s.publicIp})</option>
-                    ))}
-                  </select>
-                )}
+                <label className="text-[12px] text-dim mb-2 block" htmlFor="new-node-cascade">Маршрут Node 1</label>
+                <select
+                  id="new-node-cascade"
+                  value={cascadeTarget}
+                  onChange={e => setCascadeTarget(e.target.value)}
+                  className="w-full rounded-xl px-4 py-2.5 text-[13px] text-sub outline-none bg-white/[0.04]"
+                >
+                  <option value="@direct">Прямой выход (без Node 2)</option>
+                  {node2Servers.length > 0 && <option value="">Через первую Node 2</option>}
+                  {node2Servers.map(s => (
+                    <option key={s.id} value={s.name}>Через {s.name} ({s.publicIp})</option>
+                  ))}
+                </select>
               </div>
             )}
+
+            <div>
+              <label className="text-[12px] text-dim mb-2 block" htmlFor="new-node-panel-url">
+                Адрес главной панели, доступный новому серверу
+              </label>
+              <input
+                id="new-node-panel-url"
+                type="url"
+                value={panelUrl}
+                onChange={e => setPanelUrl(e.target.value)}
+                placeholder="https://panel.example.com"
+                className="w-full rounded-xl px-4 py-2.5 text-[13px] text-sub outline-none bg-white/[0.04]"
+              />
+              {!isRemotePanelUrl(panelUrl) && (
+                <p className="mt-2 text-[12px] text-dim">Укажи адрес панели в сети, доступной новой ноде. Localhost и локальный SSH-туннель здесь не подходят.</p>
+              )}
+            </div>
 
             {/* Готовая команда */}
             <div>
               <p className="text-[12px] text-dim mb-2">
                 Выполните на новом сервере:
               </p>
-              <CopyField value={installCmd} />
+              {isRemotePanelUrl(panelUrl) && nodeToken ? (
+                <CopyField value={installCmd} />
+              ) : (
+                <p className="text-[12px] text-dim">Команда появится, когда будет указан адрес и загружен токен ноды.</p>
+              )}
             </div>
 
             <p className="text-[12px] text-dim" style={{ opacity: 0.55 }}>
@@ -392,6 +418,19 @@ function ConnectNodeBlock({
       )}
     </div>
   )
+}
+
+function isRemotePanelUrl(value: string) {
+  try {
+    const url = new URL(value.trim())
+    const host = url.hostname.replace(/\.$/, '')
+    return ['http:', 'https:'].includes(url.protocol)
+      && !url.username && !url.password && !url.search && !url.hash
+      && host !== 'localhost' && !host.endsWith('.localhost')
+      && !host.startsWith('127.') && host !== '[::1]' && host !== '0.0.0.0' && host !== '[::]'
+  } catch {
+    return false
+  }
 }
 
 // ── CopyField ──────────────────────────────────────────────────────────────────

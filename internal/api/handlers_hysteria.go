@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 )
 
@@ -30,43 +29,17 @@ func (s *Server) handleHysteriaGetConfig(w http.ResponseWriter, r *http.Request)
 	if !s.hysteriaGuard(w) {
 		return
 	}
-	c := s.manager.GetConfig()
-	writeJSON(w, http.StatusOK, hysteriaConfigDTO{
-		Port:          c.Port,
-		ObfsPassword:  c.ObfsPassword,
-		MasqueradeURL: c.MasqueradeURL,
-		CertSHA256:    c.CertSHA256,
-		BandwidthUp:   c.BandwidthUp,
-		BandwidthDown: c.BandwidthDown,
-		SNI:           c.SNI,
-	})
+	writeJSON(w, http.StatusOK, s.manager.GetConfig())
 }
 
 func (s *Server) handleHysteriaUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if !s.hysteriaGuard(w) {
 		return
 	}
-	var req struct {
-		Port          int    `json:"port"`
-		ObfsPassword  string `json:"obfsPassword"`
-		MasqueradeURL string `json:"masqueradeUrl"`
-		BandwidthUp   string `json:"bandwidthUp"`
-		BandwidthDown string `json:"bandwidthDown"`
-		SNI           string `json:"sni"`
+	server, ok := s.findHysteriaServer(w, r, "main")
+	if ok {
+		s.saveServerHysteria(w, r, server)
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "неверный JSON")
-		return
-	}
-	if err := s.manager.UpdateConfig(req.Port, req.ObfsPassword, req.MasqueradeURL, req.BandwidthUp, req.BandwidthDown, req.SNI); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.manager.ReloadConfig(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "настройки сохранены, но перезапуск не удался: "+err.Error())
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleHysteriaInstall(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +68,7 @@ func (s *Server) handleHysteriaStop(w http.ResponseWriter, r *http.Request) {
 	if !s.hysteriaGuard(w) {
 		return
 	}
-	if err := s.manager.Stop(); err != nil {
+	if err := s.manager.StopManually(); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

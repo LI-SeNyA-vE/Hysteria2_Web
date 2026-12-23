@@ -27,10 +27,12 @@ type NodeCascadeClient struct {
 	Password     string
 	ObfsPassword string
 	PinSHA256    string
+	SNI          string
 }
 
 // NodeConfig — конфиг, который main передаёт ноде (без обращения к БД).
 type NodeConfig struct {
+	Port          int
 	Users         map[string]string
 	ObfsPassword  string
 	MasqueradeURL string
@@ -41,10 +43,7 @@ type NodeConfig struct {
 	Cascade       *NodeCascadeClient // не nil только для node1
 }
 
-const (
-	hysteriaVersion = "v2.9.3"
-	hysteriaTag     = "app%2Fv2.9.3" // URL-encoded тег релиза на GitHub
-)
+const hysteriaDownloadVersion = "v2.14.1"
 
 // Status — текущее состояние hysteria2.
 type Status struct {
@@ -54,30 +53,6 @@ type Status struct {
 	Port      int
 }
 
-// Config — пользовательски-редактируемые параметры hysteria2.
-type Config struct {
-	Port          int
-	ObfsPassword  string
-	MasqueradeURL string
-	CertSHA256    string
-	BandwidthUp   string
-	BandwidthDown string
-	SNI           string
-}
-
-// effectivePort возвращает порт из БД (если задан) или из конфига панели.
-func (m *Manager) effectivePort() int {
-	if m.db != nil {
-		if v, _ := m.db.GetSetting(models.SettingHy2Port); v != "" {
-			var p int
-			if _, err := fmt.Sscanf(v, "%d", &p); err == nil && p > 0 {
-				return p
-			}
-		}
-	}
-	return m.port
-}
-
 // Manager управляет жизненным циклом hysteria2 как дочернего процесса.
 type Manager struct {
 	dataDir        string
@@ -85,8 +60,8 @@ type Manager struct {
 	db             *db.DB
 	logBuf         *logbuf.Buffer
 	mu             sync.Mutex
-	srv            *supervisor   // server-процесс
-	clientSrv      *supervisor   // client-процесс (каскад, только на node1)
+	srv            *supervisor  // server-процесс
+	clientSrv      *supervisor  // client-процесс (каскад, только на node1)
 	currentCascade *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
 }
 
@@ -142,6 +117,9 @@ func (m *Manager) Start() error {
 	m.mu.Unlock()
 
 	m.srv.start()
+	if err := m.db.SetSetting(models.SettingHy2ManualStop, "0"); err != nil {
+		return err
+	}
 	return m.db.SetSetting(models.SettingHy2Running, "1")
 }
 
@@ -156,6 +134,14 @@ func (m *Manager) Stop() error {
 	return m.db.SetSetting(models.SettingHy2Running, "0")
 }
 
+// StopManually persists the operator's choice across configuration syncs.
+func (m *Manager) StopManually() error {
+	if err := m.db.SetSetting(models.SettingHy2ManualStop, "1"); err != nil {
+		return err
+	}
+	return m.Stop()
+}
+
 // IsRunning возвращает true, если супервизор активен.
 func (m *Manager) IsRunning() bool {
 	m.mu.Lock()
@@ -168,58 +154,24 @@ func (m *Manager) Status() Status {
 	return Status{
 		Installed: m.isBinaryInstalled(),
 		Running:   m.IsRunning(),
-		Version:   hysteriaVersion,
-		Port:      m.port,
+		Version:   m.InstalledVersion(),
+		Port:      m.GetConfig().Port,
 	}
 }
 
-// GetConfig возвращает текущий конфиг из БД.
-func (m *Manager) GetConfig() Config {
-	obfs, _ := m.db.GetSetting(models.SettingObfsPassword)
-	masq, _ := m.db.GetSettingOrDefault(models.SettingMasqueradeURL, "https://news.ycombinator.com/")
-	bwUp, _ := m.db.GetSetting(models.SettingBandwidthUp)
-	bwDown, _ := m.db.GetSetting(models.SettingBandwidthDown)
-	sni, _ := m.db.GetSetting(models.SettingSNI)
-	var server models.Server
+// GetConfig returns the effective configuration of the local server.
+func (m *Manager) GetConfig() db.HysteriaConfig {
+	if m.db == nil {
+		return db.HysteriaConfig{Port: m.port, CertSHA256: m.CertSHA256()}
+	}
+	server := models.Server{Role: models.RoleMainNode1}
 	_ = m.db.Where("name = ?", "main").First(&server).Error
-	return Config{
-		Port:          m.effectivePort(),
-		ObfsPassword:  obfs,
-		MasqueradeURL: masq,
-		CertSHA256:    server.CertSHA256,
-		BandwidthUp:   bwUp,
-		BandwidthDown: bwDown,
-		SNI:           sni,
+	if server.Hy2Port == 0 {
+		server.Hy2Port = m.port
 	}
-}
-
-// UpdateConfig сохраняет параметры конфига в БД (применяется после ReloadConfig).
-func (m *Manager) UpdateConfig(port int, obfsPassword, masqURL, bwUp, bwDown, sni string) error {
-	if port > 0 {
-		if err := m.db.SetSetting(models.SettingHy2Port, fmt.Sprintf("%d", port)); err != nil {
-			return err
-		}
-	}
-	if obfsPassword != "" {
-		if err := m.db.SetSetting(models.SettingObfsPassword, obfsPassword); err != nil {
-			return err
-		}
-	}
-	if masqURL != "" {
-		if err := m.db.SetSetting(models.SettingMasqueradeURL, masqURL); err != nil {
-			return err
-		}
-	}
-	if err := m.db.SetSetting(models.SettingBandwidthUp, bwUp); err != nil {
-		return err
-	}
-	if err := m.db.SetSetting(models.SettingBandwidthDown, bwDown); err != nil {
-		return err
-	}
-	if err := m.db.SetSetting(models.SettingSNI, sni); err != nil {
-		return err
-	}
-	return nil
+	config := m.db.HysteriaConfig(server)
+	config.CertSHA256 = m.CertSHA256()
+	return config
 }
 
 // ReloadConfig перезаписывает server.yaml и перезапускает процесс.
@@ -229,8 +181,11 @@ func (m *Manager) ReloadConfig() error {
 		return nil
 	}
 	if m.IsRunning() {
-		if err := m.Stop(); err != nil {
-			return err
+		m.mu.Lock()
+		s := m.srv
+		m.mu.Unlock()
+		if s != nil {
+			s.stop()
 		}
 		return m.Start()
 	}
@@ -322,7 +277,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		if nc.Cascade != nil {
 			ob = &outboundCfg{Addr: "127.0.0.1:1080"}
 		}
-		if err := m.buildServerYAMLFromConfig(nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
+		if err := m.buildServerYAMLFromConfig(nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)
 		}
 		m.mu.Lock()

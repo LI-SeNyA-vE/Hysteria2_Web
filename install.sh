@@ -122,7 +122,7 @@ info "Бинарь установлен в $BINARY"
 
 # ── Скачивание hysteria2 (только для ролей, запускающих VPN-сервер) ──────────
 if [[ "$ROLE" == "main_node1" || "$ROLE" == "node1" || "$ROLE" == "node2" ]]; then
-    HY2_VERSION="v2.9.3"
+    HY2_VERSION="v2.14.1"
     HY2_TAG="app%2F${HY2_VERSION}"
     HY2_ASSET="hysteria-linux-${GOARCH}"
     HY2_URL="https://github.com/apernet/hysteria/releases/download/${HY2_TAG}/${HY2_ASSET}"

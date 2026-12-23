@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 )
 
 func (m *Manager) binaryPath() string {
@@ -19,14 +22,30 @@ func (m *Manager) isBinaryInstalled() bool {
 	return err == nil
 }
 
+// InstalledVersion читает версию установленного бинарника Hysteria.
+func (m *Manager) InstalledVersion() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, m.binaryPath(), "version").Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		if version, ok := strings.CutPrefix(line, "Version:"); ok {
+			return strings.TrimSpace(version)
+		}
+	}
+	return ""
+}
+
 func (m *Manager) downloadBinary(ctx context.Context) error {
 	arch := runtime.GOARCH // amd64, arm64, ...
 	goos := runtime.GOOS   // linux, darwin
 
 	filename := fmt.Sprintf("hysteria-%s-%s", goos, arch)
 	url := fmt.Sprintf(
-		"https://github.com/apernet/hysteria/releases/download/%s/%s",
-		hysteriaTag, filename,
+		"https://github.com/HyNetworks/hysteria/releases/download/app%%2F%s/%s",
+		hysteriaDownloadVersion, filename,
 	)
 
 	binDir := filepath.Join(m.dataDir, "bin")

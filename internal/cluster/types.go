@@ -11,7 +11,7 @@ type RegisterRequest struct {
 	Hy2Version string `json:"hy2Version"`
 	CertSHA256 string `json:"certSha256"`
 	// CascadeTarget — имя node2, через которую этот node1 выходит в интернет.
-	// Пусто = первая доступная node2.
+	// Пусто = первая доступная node2, @direct = прямой выход.
 	CascadeTarget string `json:"cascadeTarget,omitempty"`
 }
 
@@ -29,10 +29,13 @@ type HeartbeatRequest struct {
 	Usage        map[string]UsageStat `json:"usage"`
 	Logs         []string             `json:"logs,omitempty"`         // последние строки из logbuf hysteria2
 	PanelVersion string               `json:"panelVersion,omitempty"` // текущая версия панели на ноде
+	Hy2Version   string               `json:"hy2Version,omitempty"`
+	Hy2Port      int                  `json:"hy2Port,omitempty"`
 }
 
 // NodeServerConfig — параметры, которые main передаёт ноде для генерации server.yaml.
 type NodeServerConfig struct {
+	Port          int               `json:"port,omitempty"`
 	ObfsPassword  string            `json:"obfsPassword"`
 	MasqueradeURL string            `json:"masqueradeUrl"`
 	StatsSecret   string            `json:"statsSecret"`
@@ -48,14 +51,15 @@ type CascadeClientConfig struct {
 	Password     string `json:"password"`
 	ObfsPassword string `json:"obfsPassword"`
 	PinSHA256    string `json:"pinSha256"`
+	SNI          string `json:"sni,omitempty"`
 }
 
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.
 // Version меняется только при изменении контента — нода применяет только при version != lastApplied.
 type DesiredNodeConfig struct {
-	Version              int64                `json:"version"`
-	ServerConfig         NodeServerConfig     `json:"serverConfig"`
-	CascadeClient        *CascadeClientConfig `json:"cascadeClient,omitempty"`
-	Run                  bool                 `json:"run"`
-	DesiredPanelVersion  string               `json:"desiredPanelVersion,omitempty"` // если задана — нода должна обновиться
+	Version             int64                `json:"version"`
+	ServerConfig        NodeServerConfig     `json:"serverConfig"`
+	CascadeClient       *CascadeClientConfig `json:"cascadeClient,omitempty"`
+	Run                 bool                 `json:"run"`
+	DesiredPanelVersion string               `json:"desiredPanelVersion,omitempty"` // если задана — нода должна обновиться
 }
