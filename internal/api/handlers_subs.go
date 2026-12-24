@@ -85,6 +85,8 @@ func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request
 // handleGetSub — GET /sub/{token} (публичный, без авторизации).
 // Возвращает base64 из hysteria2:// URI для VPN-клиентов.
 func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	token := chi.URLParam(r, "token")
 
 	var sub models.Subscription

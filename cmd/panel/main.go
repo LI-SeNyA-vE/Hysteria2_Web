@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -70,13 +71,13 @@ func main() {
 
 	if cfg.RunsHysteria() {
 		mgr = hysteria.New(cfg.DataDir, cfg.Hy2.Port, d)
-		if cfg.Hy2.TLSCert != "" {
+		if err := mgr.RestoreACME(ctx); err != nil {
+			log.Printf("не удалось запустить продление ACME: %v", err)
+		}
+		if !mgr.HasExternalTLS() && cfg.Hy2.TLSCert != "" {
 			if err := mgr.UseTLSFiles(cfg.Hy2.TLSCert, cfg.Hy2.TLSKey); err != nil {
 				log.Fatalf("сертификат Hysteria2: %v", err)
 			}
-		}
-		if err := mgr.RestoreACME(ctx); err != nil {
-			log.Printf("не удалось запустить продление ACME: %v", err)
 		}
 
 		if d != nil {
@@ -151,17 +152,23 @@ func main() {
 		}()
 	}
 
+	panel := api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf, cfg.SubscriptionOrigin())
 	srv := &http.Server{
 		Addr:         cfg.HTTPAddr,
-		Handler:      api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf, cfg.SubscriptionOrigin()).Handler(),
+		Handler:      panel.Handler(),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
+	adminListener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatalf("HTTP сервер: %v", err)
+	}
+	publicSubscriptions := startSubscriptionHTTPS(cfg, mgr, panel.SubscriptionHandler())
 
 	go func() {
-		log.Printf("HTTP сервер запущен на %s (роль: %s)", cfg.HTTPAddr, cfg.Role)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Printf("HTTP сервер запущен на %s (роль: %s)", adminListener.Addr(), cfg.Role)
+		if err := srv.Serve(adminListener); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("HTTP сервер: %v", err)
 		}
 	}()
@@ -175,6 +182,11 @@ func main() {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if publicSubscriptions != nil {
+		if err := publicSubscriptions.Shutdown(shutCtx); err != nil {
+			log.Printf("завершение HTTPS подписок: %v", err)
+		}
+	}
 	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Printf("принудительное завершение: %v", err)
 	}

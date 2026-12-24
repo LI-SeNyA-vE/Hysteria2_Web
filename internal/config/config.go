@@ -16,13 +16,14 @@ import (
 
 // Config — конфигурация одного экземпляра панели.
 type Config struct {
-	Role               string `yaml:"role"`
-	HTTPAddr           string `yaml:"httpAddr"`
-	DataDir            string `yaml:"dataDir"`
-	PublicIP           string `yaml:"publicIp"`
-	PublicURL          string `yaml:"publicUrl"`
-	Dev                bool   `yaml:"dev"`
-	BootstrapNodeToken string `yaml:"bootstrapNodeToken"`
+	Role                     string `yaml:"role"`
+	HTTPAddr                 string `yaml:"httpAddr"`
+	DataDir                  string `yaml:"dataDir"`
+	PublicIP                 string `yaml:"publicIp"`
+	PublicURL                string `yaml:"publicUrl"`
+	DisableSubscriptionHTTPS bool   `yaml:"disableSubscriptionHttps"`
+	Dev                      bool   `yaml:"dev"`
+	BootstrapNodeToken       string `yaml:"bootstrapNodeToken"`
 	// CascadeTarget — имя node2 для каскадирования (только для роли node1).
 	// Если пусто — используется первая доступная node2.
 	CascadeTarget string `yaml:"cascadeTarget"`
@@ -89,6 +90,9 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("PANEL_PUBLIC_URL"); v != "" {
 		c.PublicURL = v
 	}
+	if v := os.Getenv("PANEL_DISABLE_SUBSCRIPTION_HTTPS"); v == "1" || v == "true" {
+		c.DisableSubscriptionHTTPS = true
+	}
 	if v := os.Getenv("PANEL_DB_DSN"); v != "" {
 		c.DB.DSN = v
 	}
@@ -121,6 +125,11 @@ func (c *Config) validate() error {
 			u.User != nil || (u.Path != "" && u.Path != "/") || u.ForceQuery || u.RawQuery != "" ||
 			strings.Contains(c.PublicURL, "#") {
 			return fmt.Errorf("publicUrl должен быть внешним HTTP(S)-адресом панели без пути, параметров и учётных данных")
+		}
+		if p := u.Port(); p != "" {
+			if port, err := strconv.ParseUint(p, 10, 16); err != nil || port == 0 {
+				return fmt.Errorf("порт publicUrl должен быть от 1 до 65535")
+			}
 		}
 	}
 	if (c.Hy2.TLSCert == "") != (c.Hy2.TLSKey == "") {
@@ -155,6 +164,22 @@ func (c *Config) SubscriptionOrigin() string {
 		host = "[" + host + "]"
 	}
 	return (&url.URL{Scheme: "https", Host: host}).String()
+}
+
+// SubscriptionHTTPSAddr returns the listen address of the subscriptions-only HTTPS server.
+func (c *Config) SubscriptionHTTPSAddr() string {
+	if c.DisableSubscriptionHTTPS {
+		return ""
+	}
+	u, err := url.Parse(c.SubscriptionOrigin())
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return ":" + port
 }
 
 func publicHost(host string) bool {

@@ -114,6 +114,20 @@ func (m *Manager) HasExternalTLS() bool {
 	return cert != ""
 }
 
+// LoadManagedTLSCertificate reads the current trusted-mode certificate and key.
+// The files may have been replaced by ACME since the last handshake.
+func (m *Manager) LoadManagedTLSCertificate() (*tls.Certificate, error) {
+	certPath, keyPath := m.externalTLSPaths()
+	if certPath == "" {
+		return nil, fmt.Errorf("доверенный сертификат ещё не настроен")
+	}
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	return &pair, nil
+}
+
 func (m *Manager) tlsCertPath() string {
 	if cert, _ := m.externalTLSPaths(); cert != "" {
 		return cert

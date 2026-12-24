@@ -48,7 +48,8 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := cluster.NewRegistry(d)
-	handler := NewServer(a, d, false, nil, reg, nil, "https://main.example.com").Handler()
+	panel := NewServer(a, d, false, nil, reg, nil, "https://main.example.com")
+	handler := panel.Handler()
 	request := func(method, path, body string, authenticated bool, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -128,5 +129,19 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 	decoded, err := base64.StdEncoding.DecodeString(rec.Body.String())
 	if err != nil || string(decoded) != profile.URI {
 		t.Fatal("the main subscription must serve the profile of the assigned node")
+	}
+	public := panel.SubscriptionHandler()
+	response := httptest.NewRecorder()
+	public.ServeHTTP(response, httptest.NewRequest(http.MethodGet, route, nil))
+	if response.Code != http.StatusOK || response.Body.String() != rec.Body.String() ||
+		response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("the public handler must serve the same subscription without caching")
+	}
+	for _, path := range []string{"/", "/subscriptions", "/api/subscriptions", "/api/hysteria/status"} {
+		response := httptest.NewRecorder()
+		public.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusNotFound {
+			t.Errorf("public handler exposed %s with status %d", path, response.Code)
+		}
 	}
 }

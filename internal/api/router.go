@@ -90,12 +90,21 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
 	})
 
-	// GET /sub/{token} — публичный, без auth.
-	r.Get("/sub/{token}", s.handleGetSub)
+	if s.db != nil {
+		r.Get("/sub/{token}", s.handleGetSub)
+	}
 
 	// SPA — всё остальное.
 	r.NotFound(spaHandler().ServeHTTP)
 
+	return r
+}
+
+// SubscriptionHandler exposes subscription downloads without the admin UI or API.
+func (s *Server) SubscriptionHandler() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.Recoverer)
+	r.Get("/sub/{token}", s.handleGetSub)
 	return r
 }
 
