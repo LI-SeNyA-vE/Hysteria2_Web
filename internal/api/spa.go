@@ -9,7 +9,7 @@ import (
 )
 
 // spaHandler раздаёт встроенный frontend/dist с fallback на index.html
-// для любых путей, не начинающихся на /api или /sub.
+// за пределами пространств маршрутов /api и /sub.
 func spaHandler() http.Handler {
 	dist, err := fs.Sub(frontend.Dist, "dist")
 	if err != nil {
@@ -22,7 +22,8 @@ func spaHandler() http.Handler {
 
 		// API и sub-ы не должны попадать сюда (chi разберёт раньше),
 		// но добавим защиту на случай прямого использования хендлера.
-		if strings.HasPrefix(path, "/api") || strings.HasPrefix(path, "/sub") {
+		if path == "/api" || strings.HasPrefix(path, "/api/") ||
+			path == "/sub" || strings.HasPrefix(path, "/sub/") {
 			http.NotFound(w, r)
 			return
 		}
