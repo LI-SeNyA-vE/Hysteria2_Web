@@ -16,6 +16,7 @@ type URIConfig struct {
 	PublicIP     string
 	Hy2Port      int
 	ObfsPassword string // salamander obfs, пусто — если не настроен
+	TrustedTLS   bool   // use normal certificate and hostname verification
 	CertSHA256   string // upper-colon hex (AA:BB:...), пусто — если нет сертификата
 	SNI          string
 	Label        string // фрагмент (#имя) — показывается в VPN-клиенте
@@ -29,13 +30,13 @@ func BuildURI(c URIConfig) string {
 		q.Set("obfs", "salamander")
 		q.Set("obfs-password", c.ObfsPassword)
 	}
-	if c.CertSHA256 != "" {
+	if !c.TrustedTLS && c.CertSHA256 != "" {
 		q.Set("pinSHA256", c.CertSHA256)
+		q.Set("insecure", "1") // self-signed certificate verified against its pin
 	}
 	if c.SNI != "" {
 		q.Set("sni", c.SNI)
 	}
-	q.Set("insecure", "1") // нужно для self-signed даже с pinSHA256 в ряде клиентов
 
 	u := &url.URL{
 		Scheme:   "hysteria2",

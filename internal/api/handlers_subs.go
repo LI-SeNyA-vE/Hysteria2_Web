@@ -139,12 +139,25 @@ func (s *Server) userConnection(r *http.Request, user models.User, label string)
 	if server.Role == models.RoleMainNode1 && s.manager != nil {
 		c.CertSHA256 = s.manager.CertSHA256()
 	}
-	if c.CertSHA256 == "" || c.Port == 0 || server.PublicIP == "" {
-		return "", errors.New("сервер ещё не сообщил адрес или отпечаток сертификата")
+	if c.Port == 0 || server.PublicIP == "" {
+		return "", errors.New("сервер ещё не сообщил адрес и порт")
 	}
+	trustedTLS := server.Role == models.RoleMainNode1 && s.manager != nil && s.manager.HasExternalTLS()
+	if trustedTLS {
+		identity := c.SNI
+		if identity == "" {
+			identity = server.PublicIP
+		}
+		if err := s.manager.VerifyTLSIdentity(identity); err != nil {
+			return "", errors.New("сертификат сервера недействителен для адреса подключения: " + err.Error())
+		}
+	} else if c.CertSHA256 == "" {
+		return "", errors.New("сервер ещё не сообщил отпечаток сертификата")
+	}
+
 	return subutil.BuildURI(subutil.URIConfig{
 		UserName: user.Name, UserPassword: user.Password, PublicIP: server.PublicIP,
-		Hy2Port: c.Port, ObfsPassword: c.ObfsPassword, CertSHA256: c.CertSHA256, SNI: c.SNI, Label: label,
+		Hy2Port: c.Port, ObfsPassword: c.ObfsPassword, CertSHA256: c.CertSHA256, TrustedTLS: trustedTLS, SNI: c.SNI, Label: label,
 	}), nil
 }
 

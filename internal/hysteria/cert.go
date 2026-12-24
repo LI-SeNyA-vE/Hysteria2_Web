@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -17,14 +18,17 @@ import (
 )
 
 func (m *Manager) certExists() bool {
-	_, certErr := os.Stat(filepath.Join(m.dataDir, "cert.pem"))
-	_, keyErr := os.Stat(filepath.Join(m.dataDir, "key.pem"))
+	_, certErr := os.Stat(m.tlsCertPath())
+	_, keyErr := os.Stat(m.tlsKeyPath())
 	return certErr == nil && keyErr == nil
 }
 
 // generateCert создаёт self-signed ECDSA P-256 сертификат на 10 лет.
 // Возвращает SHA-256 pin в формате "AA:BB:..." (uppercase colon-hex).
 func (m *Manager) generateCert() (string, error) {
+	if m.HasExternalTLS() {
+		return "", fmt.Errorf("сертификат управляется внешним сервисом")
+	}
 	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
 		return "", err
 	}
@@ -81,4 +85,58 @@ func (m *Manager) generateCert() (string, error) {
 	}
 
 	return pin, nil
+}
+
+// UseTLSFiles configures a certificate and key managed outside the panel.
+func (m *Manager) UseTLSFiles(certPath, keyPath string) error {
+	if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+		return fmt.Errorf("не удалось загрузить пару сертификат/ключ: %w", err)
+	}
+	m.managedCertPath = certPath
+	m.managedKeyPath = keyPath
+	return nil
+}
+
+// HasExternalTLS reports whether certificate renewal is managed externally.
+func (m *Manager) HasExternalTLS() bool { return m.managedCertPath != "" }
+
+func (m *Manager) tlsCertPath() string {
+	if m.HasExternalTLS() {
+		return m.managedCertPath
+	}
+	return filepath.Join(m.dataDir, "cert.pem")
+}
+
+func (m *Manager) tlsKeyPath() string {
+	if m.HasExternalTLS() {
+		return m.managedKeyPath
+	}
+	return filepath.Join(m.dataDir, "key.pem")
+}
+
+// VerifyTLSIdentity verifies the current certificate using system trust and the client's expected name.
+func (m *Manager) VerifyTLSIdentity(serverName string) error {
+	bundle, err := os.ReadFile(m.tlsCertPath())
+	if err != nil {
+		return err
+	}
+	return verifyTLSBundle(bundle, serverName, nil)
+}
+
+func verifyTLSBundle(bundle []byte, serverName string, roots *x509.CertPool) error {
+	if serverName == "" {
+		return fmt.Errorf("не указано имя сервера для проверки сертификата")
+	}
+	cert, rest := pem.Decode(bundle)
+	if cert == nil || cert.Type != "CERTIFICATE" {
+		return fmt.Errorf("в файле нет сертификата")
+	}
+	leaf, err := x509.ParseCertificate(cert.Bytes)
+	if err != nil {
+		return err
+	}
+	intermediates := x509.NewCertPool()
+	intermediates.AppendCertsFromPEM(rest)
+	_, err = leaf.Verify(x509.VerifyOptions{DNSName: serverName, Roots: roots, Intermediates: intermediates})
+	return err
 }

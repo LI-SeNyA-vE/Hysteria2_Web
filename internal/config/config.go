@@ -33,7 +33,9 @@ type Config struct {
 	} `yaml:"main"`
 
 	Hy2 struct {
-		Port int `yaml:"port"`
+		Port    int    `yaml:"port"`
+		TLSCert string `yaml:"tlsCert"`
+		TLSKey  string `yaml:"tlsKey"`
 	} `yaml:"hy2"`
 }
 
@@ -106,6 +108,9 @@ func (c *Config) applyEnv() {
 }
 
 func (c *Config) validate() error {
+	if (c.Hy2.TLSCert == "") != (c.Hy2.TLSKey == "") {
+		return fmt.Errorf("hy2.tlsCert и hy2.tlsKey должны быть указаны вместе")
+	}
 	switch c.Role {
 	case models.RoleMain, models.RoleMainNode1:
 		// DSN опционален: пустой → SQLite в dataDir/panel.db

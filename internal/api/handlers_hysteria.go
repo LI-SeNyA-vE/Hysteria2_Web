@@ -90,6 +90,10 @@ func (s *Server) handleHysteriaCertRegen(w http.ResponseWriter, r *http.Request)
 	if !s.hysteriaGuard(w) {
 		return
 	}
+	if s.manager.HasExternalTLS() {
+		writeErr(w, http.StatusConflict, "сертификат обновляется внешним сервисом")
+		return
+	}
 	pin, err := s.manager.RegenerateCert()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

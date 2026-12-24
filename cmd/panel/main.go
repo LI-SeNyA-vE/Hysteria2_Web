@@ -70,6 +70,11 @@ func main() {
 
 	if cfg.RunsHysteria() {
 		mgr = hysteria.New(cfg.DataDir, cfg.Hy2.Port, d)
+		if cfg.Hy2.TLSCert != "" {
+			if err := mgr.UseTLSFiles(cfg.Hy2.TLSCert, cfg.Hy2.TLSKey); err != nil {
+				log.Fatalf("сертификат Hysteria2: %v", err)
+			}
+		}
 		if d != nil {
 			// Авто-старт: запускаем если не было явной остановки пользователем ("0").
 			// Пустая строка = первый запуск / переустановка → тоже пробуем стартовать.

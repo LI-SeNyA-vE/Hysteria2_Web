@@ -57,14 +57,16 @@ type Status struct {
 
 // Manager управляет жизненным циклом hysteria2 как дочернего процесса.
 type Manager struct {
-	dataDir        string
-	port           int
-	db             *db.DB
-	logBuf         *logbuf.Buffer
-	mu             sync.Mutex
-	srv            *supervisor  // server-процесс
-	clientSrv      *supervisor  // client-процесс (каскад, только на node1)
-	currentCascade *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
+	dataDir         string
+	managedCertPath string
+	managedKeyPath  string
+	port            int
+	db              *db.DB
+	logBuf          *logbuf.Buffer
+	mu              sync.Mutex
+	srv             *supervisor  // server-процесс
+	clientSrv       *supervisor  // client-процесс (каскад, только на node1)
+	currentCascade  *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
 }
 
 func New(dataDir string, port int, d *db.DB) *Manager {
@@ -226,7 +228,7 @@ func (m *Manager) ensureDefaults() error {
 
 // CertSHA256 читает SHA-256 пин из cert.pem напрямую (без БД — нужно для нод).
 func (m *Manager) CertSHA256() string {
-	data, err := os.ReadFile(filepath.Join(m.dataDir, "cert.pem"))
+	data, err := os.ReadFile(m.tlsCertPath())
 	if err != nil {
 		return ""
 	}

@@ -3,7 +3,6 @@ package hysteria
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 
@@ -64,8 +63,8 @@ func (m *Manager) buildServerYAMLFromConfig(transport *hyconfig.Transport, port 
 		port = m.port
 	}
 	cfg := buildCfg(port,
-		filepath.Join(m.dataDir, "cert.pem"),
-		filepath.Join(m.dataDir, "key.pem"),
+		m.tlsCertPath(),
+		m.tlsKeyPath(),
 		obfsPassword, masqURL, statsSecret, bwUp, bwDown, users, outbound)
 	cfg.setTransport(transport)
 	data, err := yaml.Marshal(cfg)
@@ -94,7 +93,7 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 
 	c := m.GetConfig()
 	secret, _ := m.db.GetSetting(models.SettingStatsSecret)
-	cfg := buildCfg(c.Port, filepath.Join(m.dataDir, "cert.pem"), filepath.Join(m.dataDir, "key.pem"),
+	cfg := buildCfg(c.Port, m.tlsCertPath(), m.tlsKeyPath(),
 		c.ObfsPassword, c.MasqueradeURL, secret, c.BandwidthUp, c.BandwidthDown, userMap, outbound)
 	cfg.setTransport(&c.Transport)
 
