@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
-import { getNodeConfig, saveNodeConfig } from '@/api/servers'
+import { getNodeConfig, saveNodeConfig, getServerACME, issueServerACME } from '@/api/servers'
 import { getHysteriaStatus, installHysteria, reloadConfig, regenerateCert, startHysteria, stopHysteria } from '@/api/hysteria'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -101,9 +101,16 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
             <Input id="settings-sni" label="Имя сервера в TLS (SNI)" placeholder="vpn.example.com"
               value={draft.sni} onChange={e => update({ sni: e.target.value })}
               tooltip="Имя, которое клиент указывает при TLS-подключении. Если VPN подключается по IP, оставь пустым. Для доменного сертификата используй своё имя из сертификата." />
-            <Input id="settings-obfs" label="Пароль Salamander" type="password"
-              value={draft.obfsPassword} onChange={e => update({ obfsPassword: e.target.value })}
-              tooltip="Должен совпадать у клиента и сервера. Пустое поле отключает Salamander." />
+            <div className="flex items-end gap-2">
+              <Input id="settings-obfs" label="Пароль Salamander" type="password" autoComplete="new-password"
+                value={draft.obfsPassword} onChange={e => update({ obfsPassword: e.target.value })}
+                tooltip="Должен совпадать у клиента и сервера. Пустое поле отключает Salamander. Генератор заполняет поле, а настройки применяются после сохранения." />
+              <Button size="sm" variant="outline" type="button" className="h-10 shrink-0" onClick={() => {
+                const bytes = crypto.getRandomValues(new Uint8Array(16))
+                const obfsPassword = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+                update({ obfsPassword })
+              }}>Сгенерировать</Button>
+            </div>
             <Input id="settings-masquerade" label="URL фонового сайта" placeholder="https://example.com"
               value={draft.masqueradeUrl} onChange={e => update({ masqueradeUrl: e.target.value })}
               tooltip="Откуда брать страницу для обычного запроса к VPN-серверу по HTTP/3. На скорость VPN не влияет. Если страница не нужна или включён Salamander, поле можно оставить пустым." />
@@ -125,7 +132,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
           <HysteriaTransportFields section={section} value={transport} onChange={transport => update({ transport })} hasBandwidthLimit={hasBandwidthLimit} />
         )}
       </fieldset>
-      {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} onChanged={onSaved} />}
+      {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} sni={baseline.sni} onChanged={onSaved} />}
       {(dirty || saved || save.isError || (section !== 'service' && section !== 'overview')) && (
         <div className="sticky -bottom-1 mt-6 border-t border-white/10 bg-[#18181f] py-3.5">
           {save.isError && <p role="alert" className="mb-3 text-[13px] text-danger">{save.error.message}</p>}
@@ -148,7 +155,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
   )
 }
 
-function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string; onChanged: () => void }) {
+function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: string; sni: string; onChanged: () => void }) {
   const local = server.role === 'main_node1'
   const [copied, setCopied] = useState(false)
   const status = useQuery({ queryKey: ['hysteria-status'], queryFn: getHysteriaStatus, enabled: local, refetchInterval: 5_000 })
@@ -157,9 +164,34 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
       const operations = { install: installHysteria, start: startHysteria, stop: stopHysteria, reload: reloadConfig, cert: regenerateCert }
       await operations[operation]()
     },
-    onSuccess: onChanged,
+    onSuccess: (_, operation) => {
+      onChanged()
+      if (operation === 'cert') void qc.invalidateQueries({ queryKey: acmeKey })
+    },
+  })
+  const qc = useQueryClient()
+  const acmeKey = ['server-acme', server.id]
+  const acme = useQuery({
+    queryKey: acmeKey,
+    queryFn: () => getServerACME(server.id),
+    enabled: local,
+    refetchInterval: query => query.state.data?.state === 'issuing' ? 2000 : 60_000,
+  })
+  const acmeState = acme.data?.state
+  useEffect(() => {
+    if (acmeState === 'active') void qc.invalidateQueries({ queryKey: ['node-config', server.id] })
+  }, [acmeState, qc, server.id])
+  const identity = sni || server.publicIp
+  const [domainDraft, setDomainDraft] = useState<string | null>(null)
+  const domain = domainDraft ?? identity
+  const issue = useMutation({
+    mutationFn: () => issueServerACME(server.id, domain.trim()),
+    onSuccess: data => { qc.setQueryData(acmeKey, data); onChanged() },
   })
   const service = status.data
+  const certificate = acme.data
+  const expiresAt = certificate?.certExpiry ? new Date(certificate.certExpiry) : null
+  const daysLeft = expiresAt ? (expiresAt.getTime() - Date.now()) / 86_400_000 : null
 
   return (
     <div className="space-y-5">
@@ -180,6 +212,21 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
         )}
       </div>
       <div>
+        {expiresAt && daysLeft !== null && (
+          <dl className="mb-4 space-y-1.5 text-[13px] text-sub">
+            {certificate?.certIssuer && <div><dt className="inline text-dim">Кем выдан </dt><dd className="inline">{certificate.certIssuer}</dd></div>}
+            <div>
+              <dt className="inline text-dim">Действует до </dt>
+              <dd className="inline">
+                {expiresAt.toLocaleDateString('ru-RU')} · {daysLeft <= 0 ? 'Срок истёк' : daysLeft < 1 ? 'Меньше суток' : `Осталось дней: ${Math.floor(daysLeft)}`}
+              </dd>
+            </div>
+            <div>
+              <dt className="inline text-dim">Продление </dt>
+              <dd className="inline">{certificate?.certSource === 'panel' ? 'Панель (ACME)' : certificate?.certSource === 'external' ? 'Внешняя служба' : 'Вручную'}</dd>
+            </div>
+          </dl>
+        )}
         <div className="flex gap-2">
           <Input id="server-cert-pin" label="Отпечаток сертификата" value={pin} placeholder="Пока отсутствует" tooltip="Отпечаток позволяет клиенту проверить подлинность сервера. После перевыпуска нужно обновить профили со старым отпечатком." readOnly className="font-mono text-[12px]" />
           {pin && <Button aria-label="Скопировать отпечаток" variant="outline" size="icon" className="shrink-0 self-end"
@@ -187,7 +234,7 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
             {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
           </Button>}
         </div>
-        {local && (
+        {local && acme.data && !acme.data.managedTls && (
           <div className="mt-3 space-y-3">
             <p className="text-[13px] leading-relaxed text-dim">Перевыпуск меняет сертификат и его отпечаток. При следующем подключении профили со старым отпечатком отклонят сервер, пока пользователь не обновит ссылку или подписку. Пароли пользователей сохранятся.</p>
             <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => {
@@ -196,6 +243,27 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
           </div>
         )}
       </div>
+      {local && (
+        <section className="space-y-3 border-t border-white/10 pt-4">
+          <h4 className="text-sm font-semibold text-text">Выпуск сертификата Let's Encrypt</h4>
+          <p className="text-[13px] text-dim">Для HTTP-01 домен должен вести на этот сервер, а TCP 80 должен быть открыт и свободен.</p>
+          {acme.data?.state === 'active' ? (
+            <p className="text-[13px] text-success">Автообновление включено для {acme.data.domain}.</p>
+          ) : (
+            <>
+              <Input id="server-acme-domain" label="Домен для сертификата" value={domain} onChange={event => setDomainDraft(event.target.value)}
+                tooltip="Имя должно совпадать с адресом подключения или сохранённым SNI. Выпуск не меняет текущий сертификат до успешной проверки." />
+              <Button size="sm" variant="outline" type="button" loading={issue.isPending}
+                disabled={!domain.trim() || acme.data?.state === 'issuing' || !acme.data}
+                onClick={() => issue.mutate()}>
+                {acme.data?.state === 'issuing' ? 'Проверяем домен…' : 'Выпустить сертификат'}
+              </Button>
+              <p className="text-[12px] text-dim">Запуская выпуск, ты принимаешь <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer" className="underline">условия Let's Encrypt</a>.</p>
+            </>
+          )}
+          {(issue.error || acme.error || acme.data?.error) && <p role="alert" className="text-[13px] text-danger">{issue.error?.message ?? acme.error?.message ?? acme.data?.error}</p>}
+        </section>
+      )}
       {(status.isError || action.isError) && <p role="alert" className="text-[13px] text-danger">{action.error?.message ?? status.error?.message}</p>}
     </div>
   )

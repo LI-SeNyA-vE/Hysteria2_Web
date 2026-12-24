@@ -15,3 +15,17 @@ export const pushNodeUpdate = () =>
   apiFetch<{ version: string; message: string }>('/update/push-nodes', { method: 'POST' })
 export const updateServerName = (id: number, displayName: string) =>
   apiFetch<void>(`/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ displayName }) })
+
+export interface ServerACMEStatus {
+  domain: string
+  state: 'idle' | 'issuing' | 'active' | 'error'
+  error?: string
+  managedTls: boolean
+  certSource: 'external' | 'selfSigned' | 'panel'
+  certIssuer?: string
+  certExpiry?: string
+}
+
+export const getServerACME = (id: number) => apiFetch<ServerACMEStatus>(`/servers/${id}/tls/acme`)
+export const issueServerACME = (id: number, domain: string) =>
+  apiFetch<ServerACMEStatus>(`/servers/${id}/tls/acme`, { method: 'POST', body: JSON.stringify({ domain }) })

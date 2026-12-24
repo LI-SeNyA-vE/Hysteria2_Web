@@ -92,24 +92,38 @@ func (m *Manager) UseTLSFiles(certPath, keyPath string) error {
 	if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
 		return fmt.Errorf("не удалось загрузить пару сертификат/ключ: %w", err)
 	}
-	m.managedCertPath = certPath
-	m.managedKeyPath = keyPath
+	m.setExternalTLSPaths(certPath, keyPath)
 	return nil
 }
 
-// HasExternalTLS reports whether certificate renewal is managed externally.
-func (m *Manager) HasExternalTLS() bool { return m.managedCertPath != "" }
+func (m *Manager) setExternalTLSPaths(cert, key string) {
+	m.tlsMu.Lock()
+	defer m.tlsMu.Unlock()
+	m.managedCertPath, m.managedKeyPath = cert, key
+}
+
+func (m *Manager) externalTLSPaths() (string, string) {
+	m.tlsMu.RLock()
+	defer m.tlsMu.RUnlock()
+	return m.managedCertPath, m.managedKeyPath
+}
+
+// HasExternalTLS reports whether certificate renewal is managed outside the self-signed generator.
+func (m *Manager) HasExternalTLS() bool {
+	cert, _ := m.externalTLSPaths()
+	return cert != ""
+}
 
 func (m *Manager) tlsCertPath() string {
-	if m.HasExternalTLS() {
-		return m.managedCertPath
+	if cert, _ := m.externalTLSPaths(); cert != "" {
+		return cert
 	}
 	return filepath.Join(m.dataDir, "cert.pem")
 }
 
 func (m *Manager) tlsKeyPath() string {
-	if m.HasExternalTLS() {
-		return m.managedKeyPath
+	if _, key := m.externalTLSPaths(); key != "" {
+		return key
 	}
 	return filepath.Join(m.dataDir, "key.pem")
 }

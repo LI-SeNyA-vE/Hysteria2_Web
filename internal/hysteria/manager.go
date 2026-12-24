@@ -58,6 +58,8 @@ type Status struct {
 // Manager управляет жизненным циклом hysteria2 как дочернего процесса.
 type Manager struct {
 	dataDir         string
+	tlsMu           sync.RWMutex
+	acme            acmeControl
 	managedCertPath string
 	managedKeyPath  string
 	port            int

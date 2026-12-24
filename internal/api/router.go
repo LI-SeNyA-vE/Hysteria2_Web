@@ -55,6 +55,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/servers/{id}/logs", s.handleGetServerLogs)
 		r.Get("/api/servers/{id}/config", s.handleGetNodeConfig)
 		r.Put("/api/servers/{id}/config", s.handleUpdateNodeConfig)
+		r.Get("/api/servers/{id}/tls/acme", s.handleGetACME)
+		r.Post("/api/servers/{id}/tls/acme", s.handleIssueACME)
 		r.Delete("/api/servers/{id}", s.handleDeleteServer)
 		r.Get("/api/stats", s.handleGetStats)
 

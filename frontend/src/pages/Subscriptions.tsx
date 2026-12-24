@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Copy, Check, Trash2, ExternalLink, Link2 } from 'lucide-react'
+import { Plus, Copy, Check, Trash2, ExternalLink, Link2, QrCode } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { getSubscriptions, createSubscription, deleteSubscription } from '@/api/subscriptions'
 import { getUsers } from '@/api/users'
 import { Button } from '@/components/ui/button'
@@ -8,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Dialog } from '@/components/ui/dialog'
 import { copyToClipboard } from '@/lib/utils'
-import type { CreateSubscriptionRequest } from '@/types'
+import type { CreateSubscriptionRequest, Subscription } from '@/types'
 
 const TABLE_BOX = {
   borderRadius: 16,
@@ -20,6 +21,7 @@ export function Subscriptions() {
   const qc = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [copiedId, setCopiedId]     = useState<number | null>(null)
+  const [qrSubscription, setQrSubscription] = useState<Subscription | null>(null)
 
   const { data: subs = [] }  = useQuery({ queryKey: ['subscriptions'], queryFn: getSubscriptions, placeholderData: [] })
   const { data: users = [] } = useQuery({ queryKey: ['users'],         queryFn: getUsers,          placeholderData: [] })
@@ -119,6 +121,10 @@ export function Subscriptions() {
                             ? <Check className="w-4 h-4 text-success" />
                             : <Copy className="w-4 h-4" />}
                         </Button>
+                        <Button variant="ghost" size="icon" aria-label="Показать QR-код подписки" title="QR-код подписки"
+                          onClick={() => setQrSubscription(sub)}>
+                          <QrCode className="w-4 h-4" />
+                        </Button>
                         <Button variant="ghost" size="icon" onClick={() => window.open(subUrl(sub.token), '_blank')}>
                           <ExternalLink className="w-4 h-4" />
                         </Button>
@@ -146,7 +152,45 @@ export function Subscriptions() {
         error={createMut.error?.message}
         users={users.map(u => ({ id: u.id, name: u.name }))}
       />
+      {qrSubscription && <SubscriptionQR subscription={qrSubscription} onClose={() => setQrSubscription(null)} />}
     </div>
+  )
+}
+
+function SubscriptionQR({ subscription, onClose }: { subscription: Subscription; onClose: () => void }) {
+  const isLoopback = (hostname: string) => hostname === 'localhost' || hostname.endsWith('.localhost') ||
+    hostname.startsWith('127.') || hostname === '[::1]'
+  const [address, setAddress] = useState(() => isLoopback(window.location.hostname) ? '' : window.location.origin)
+  let url = ''
+  try {
+    const base = new URL(address)
+    if (['https:', 'http:'].includes(base.protocol) && !isLoopback(base.hostname) && !base.username && !base.password) {
+      url = new URL(`/sub/${subscription.token}`, base.origin).href
+    }
+  } catch {
+    // Keep the QR hidden until the address is valid.
+  }
+
+  return (
+    <Dialog open onClose={onClose} title="QR-код подписки" description={subscription.name}>
+      <div className="space-y-4">
+        <Input label="Адрес панели для телефона" placeholder="https://vpn.example.com" value={address}
+          onChange={event => setAddress(event.target.value)} />
+        {url ? (
+          <>
+            <div className="mx-auto w-fit rounded-xl bg-white">
+              <QRCodeSVG value={url} size={240} marginSize={4} title="Ссылка на подписку" />
+            </div>
+            <p className="text-center text-[13px] text-sub">Открой сканер QR в VPN-клиенте и наведи камеру на код.</p>
+            <Button className="w-full" variant="outline" onClick={() => void copyToClipboard(url)}>
+              <Copy className="w-4 h-4" /> Скопировать ссылку
+            </Button>
+          </>
+        ) : (
+          <p className="text-[13px] text-sub">Укажи адрес панели, доступный телефону. Localhost открывается только на этом компьютере.</p>
+        )}
+      </div>
+    </Dialog>
   )
 }
 
