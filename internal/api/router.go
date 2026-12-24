@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 
 	if s.db != nil {
 		r.Get("/sub/{token}", s.handleGetSub)
+		r.Head("/sub/{token}", s.handleGetSub)
 	}
 
 	// SPA — всё остальное.
@@ -105,6 +106,7 @@ func (s *Server) SubscriptionHandler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Get("/sub/{token}", s.handleGetSub)
+	r.Head("/sub/{token}", s.handleGetSub)
 	return r
 }
 

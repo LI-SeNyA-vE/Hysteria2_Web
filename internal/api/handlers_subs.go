@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -116,10 +118,22 @@ func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var expires int64
+	if user.ExpireAt != nil {
+		expires = user.ExpireAt.Unix()
+	}
+	// The panel stores a single traffic counter. Hiddify sums both fields.
+	w.Header().Set("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d",
+		max(0, user.TrafficUsedBytes), max(0, user.TrafficLimitBytes), max(0, expires)))
+	w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(sub.Name)))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	now := time.Now()
 	s.db.Model(&sub).Update("last_accessed_at", &now)
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(subutil.EncodeBase64([]string{uri})))
 }

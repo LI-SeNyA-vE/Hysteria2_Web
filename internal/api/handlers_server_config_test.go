@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"hysteria2-web/internal/auth"
 	"hysteria2-web/internal/cluster"
@@ -107,7 +108,7 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 		t.Fatal("profile does not use the assigned server settings")
 	}
 
-	rec = request(http.MethodPost, "/api/subscriptions", fmt.Sprintf(`{"userId":%d}`, user.ID), true, http.StatusCreated)
+	rec = request(http.MethodPost, "/api/subscriptions", fmt.Sprintf(`{"userId":%d,"name":"Подписка"}`, user.ID), true, http.StatusCreated)
 	var subscription subscriptionDTO
 	if err := json.Unmarshal(rec.Body.Bytes(), &subscription); err != nil {
 		t.Fatal(err)
@@ -127,8 +128,14 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 	}
 	rec = request(http.MethodGet, route, "", false, http.StatusOK)
 	decoded, err := base64.StdEncoding.DecodeString(rec.Body.String())
-	if err != nil || string(decoded) != profile.URI {
+	subscriptionProfile, profileErr := url.Parse(string(decoded))
+	if err != nil || profileErr != nil || subscriptionProfile.Fragment != "Подписка" {
 		t.Fatal("the main subscription must serve the profile of the assigned node")
+	}
+	subscriptionProfile.Fragment = link.Fragment
+	subscriptionProfile.RawFragment = link.RawFragment
+	if subscriptionProfile.String() != profile.URI {
+		t.Fatal("the subscription must use the assigned VPN settings")
 	}
 	public := panel.SubscriptionHandler()
 	response := httptest.NewRecorder()
@@ -136,6 +143,27 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 	if response.Code != http.StatusOK || response.Body.String() != rec.Body.String() ||
 		response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("the public handler must serve the same subscription without caching")
+	}
+	if got := response.Header().Get("Subscription-Userinfo"); got != "upload=0; download=0; total=0; expire=0" {
+		t.Fatalf("unlimited subscription metadata = %q", got)
+	}
+	title := "base64:" + base64.StdEncoding.EncodeToString([]byte("Подписка"))
+	if got := response.Header().Get("Profile-Title"); got != title {
+		t.Fatalf("profile title = %q, want %q", got, title)
+	}
+
+	expires := time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if err := d.Model(&user).Updates(map[string]any{
+		"traffic_used_bytes": 2048, "traffic_limit_bytes": 1 << 30, "expire_at": expires,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	public.ServeHTTP(response, httptest.NewRequest(http.MethodHead, route, nil))
+	wantMetadata := fmt.Sprintf("upload=0; download=2048; total=1073741824; expire=%d", expires.Unix())
+	if got := response.Header().Get("Subscription-Userinfo"); response.Code != http.StatusOK ||
+		got != wantMetadata || response.Body.Len() != 0 {
+		t.Fatalf("HEAD subscription = %d, metadata %q, body length %d", response.Code, got, response.Body.Len())
 	}
 	for _, path := range []string{"/", "/subscriptions", "/api/subscriptions", "/api/hysteria/status"} {
 		response := httptest.NewRecorder()
