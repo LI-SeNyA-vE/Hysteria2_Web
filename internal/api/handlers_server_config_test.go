@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -47,7 +48,7 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := cluster.NewRegistry(d)
-	handler := NewServer(a, d, false, nil, reg, nil).Handler()
+	handler := NewServer(a, d, false, nil, reg, nil, "https://main.example.com").Handler()
 	request := func(method, path, body string, authenticated bool, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -103,5 +104,29 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 	if err != nil || link.Host != "192.0.2.1:9443" || link.Query().Get("sni") != "vpn.example.com" ||
 		link.Query().Get("pinSHA256") != "first-pin" || link.Query().Has("obfs") {
 		t.Fatal("profile does not use the assigned server settings")
+	}
+
+	rec = request(http.MethodPost, "/api/subscriptions", fmt.Sprintf(`{"userId":%d}`, user.ID), true, http.StatusCreated)
+	var subscription subscriptionDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &subscription); err != nil {
+		t.Fatal(err)
+	}
+	route := "/sub/" + subscription.Token
+	wantURL := "https://main.example.com" + route
+	if subscription.Token == "" || subscription.URL != wantURL {
+		t.Fatalf("created subscription URL = %q, want %q", subscription.URL, wantURL)
+	}
+	rec = request(http.MethodGet, "/api/subscriptions", "", true, http.StatusOK)
+	var subscriptions []subscriptionDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &subscriptions); err != nil {
+		t.Fatal(err)
+	}
+	if len(subscriptions) != 1 || subscriptions[0].URL != wantURL {
+		t.Fatalf("listed subscriptions must use the same main URL")
+	}
+	rec = request(http.MethodGet, route, "", false, http.StatusOK)
+	decoded, err := base64.StdEncoding.DecodeString(rec.Body.String())
+	if err != nil || string(decoded) != profile.URI {
+		t.Fatal("the main subscription must serve the profile of the assigned node")
 	}
 }

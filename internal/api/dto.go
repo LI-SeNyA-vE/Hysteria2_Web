@@ -103,22 +103,28 @@ type subscriptionDTO struct {
 	UserID         uint    `json:"userId"`
 	UserName       string  `json:"userName"`
 	Token          string  `json:"token"`
+	URL            string  `json:"url"`
 	Name           string  `json:"name"`
 	LastAccessedAt *string `json:"lastAccessedAt"`
 	CreatedAt      string  `json:"createdAt"`
 }
 
-func toSubscriptionDTO(s models.Subscription, userName string) subscriptionDTO {
+func toSubscriptionDTO(s models.Subscription, userName, origin string) subscriptionDTO {
 	var last *string
 	if s.LastAccessedAt != nil {
 		v := s.LastAccessedAt.Format(time.RFC3339)
 		last = &v
+	}
+	var link string
+	if origin != "" {
+		link = origin + "/sub/" + s.Token
 	}
 	return subscriptionDTO{
 		ID:             s.ID,
 		UserID:         s.UserID,
 		UserName:       userName,
 		Token:          s.Token,
+		URL:            link,
 		Name:           s.Name,
 		LastAccessedAt: last,
 		CreatedAt:      s.CreatedAt.Format(time.RFC3339),

@@ -153,7 +153,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         cfg.HTTPAddr,
-		Handler:      api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf).Handler(),
+		Handler:      api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf, cfg.SubscriptionOrigin()).Handler(),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

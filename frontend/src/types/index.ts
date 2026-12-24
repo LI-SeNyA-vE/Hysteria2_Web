@@ -33,6 +33,7 @@ export interface Subscription {
   userId: number
   userName: string
   token: string
+  url: string
   name: string
   lastAccessedAt: string | null
   createdAt: string

@@ -3,8 +3,11 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -17,6 +20,7 @@ type Config struct {
 	HTTPAddr           string `yaml:"httpAddr"`
 	DataDir            string `yaml:"dataDir"`
 	PublicIP           string `yaml:"publicIp"`
+	PublicURL          string `yaml:"publicUrl"`
 	Dev                bool   `yaml:"dev"`
 	BootstrapNodeToken string `yaml:"bootstrapNodeToken"`
 	// CascadeTarget — имя node2 для каскадирования (только для роли node1).
@@ -82,6 +86,9 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("PANEL_PUBLIC_IP"); v != "" {
 		c.PublicIP = v
 	}
+	if v := os.Getenv("PANEL_PUBLIC_URL"); v != "" {
+		c.PublicURL = v
+	}
 	if v := os.Getenv("PANEL_DB_DSN"); v != "" {
 		c.DB.DSN = v
 	}
@@ -108,6 +115,14 @@ func (c *Config) applyEnv() {
 }
 
 func (c *Config) validate() error {
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || !publicHost(u.Hostname()) ||
+			u.User != nil || (u.Path != "" && u.Path != "/") || u.ForceQuery || u.RawQuery != "" ||
+			strings.Contains(c.PublicURL, "#") {
+			return fmt.Errorf("publicUrl должен быть внешним HTTP(S)-адресом панели без пути, параметров и учётных данных")
+		}
+	}
 	if (c.Hy2.TLSCert == "") != (c.Hy2.TLSKey == "") {
 		return fmt.Errorf("hy2.tlsCert и hy2.tlsKey должны быть указаны вместе")
 	}
@@ -122,6 +137,33 @@ func (c *Config) validate() error {
 		return fmt.Errorf("неизвестная роль %q", c.Role)
 	}
 	return nil
+}
+
+// SubscriptionOrigin returns the public HTTP origin of the main panel.
+func (c *Config) SubscriptionOrigin() string {
+	if !c.HasDatabase() {
+		return ""
+	}
+	if c.PublicURL != "" {
+		return strings.TrimSuffix(c.PublicURL, "/")
+	}
+	host := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(c.PublicIP), "]"), "[")
+	if !publicHost(host) {
+		return ""
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		host = "[" + host + "]"
+	}
+	return (&url.URL{Scheme: "https", Host: host}).String()
+}
+
+func publicHost(host string) bool {
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	if ip := net.ParseIP(name); ip != nil {
+		return !ip.IsLoopback() && !ip.IsUnspecified()
+	}
+	return name != "" && name != "localhost" && !strings.HasSuffix(name, ".localhost") &&
+		!strings.ContainsAny(name, ":/\\?#@%[] \t\r\n")
 }
 
 // HasDatabase сообщает, поднимает ли этот экземпляр локальную БД.

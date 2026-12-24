@@ -15,16 +15,17 @@ import (
 
 // Server — HTTP-сервер API со всеми зависимостями.
 type Server struct {
-	auth     *auth.Auth
-	db       *db.DB
-	dev      bool
-	manager  *hysteria.Manager // nil для ролей без hysteria (pure main)
-	registry *cluster.Registry // nil для ролей node (без БД)
-	panelLog *logbuf.Buffer    // буфер логов самой панели
+	auth               *auth.Auth
+	db                 *db.DB
+	dev                bool
+	manager            *hysteria.Manager // nil для ролей без hysteria (pure main)
+	registry           *cluster.Registry // nil для ролей node (без БД)
+	panelLog           *logbuf.Buffer    // буфер логов самой панели
+	subscriptionOrigin string
 }
 
-func NewServer(a *auth.Auth, d *db.DB, dev bool, mgr *hysteria.Manager, reg *cluster.Registry, pl *logbuf.Buffer) *Server {
-	return &Server{auth: a, db: d, dev: dev, manager: mgr, registry: reg, panelLog: pl}
+func NewServer(a *auth.Auth, d *db.DB, dev bool, mgr *hysteria.Manager, reg *cluster.Registry, pl *logbuf.Buffer, subscriptionOrigin string) *Server {
+	return &Server{auth: a, db: d, dev: dev, manager: mgr, registry: reg, panelLog: pl, subscriptionOrigin: subscriptionOrigin}
 }
 
 // Handler строит chi-роутер для всей панели.

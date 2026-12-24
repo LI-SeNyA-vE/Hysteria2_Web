@@ -35,11 +35,9 @@ export function Subscriptions() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['subscriptions'] }),
   })
 
-  const subUrl = (token: string) => `${window.location.origin}/sub/${token}`
-
-  const copy = async (id: number, token: string) => {
-    await copyToClipboard(subUrl(token))
-    setCopiedId(id)
+  const copy = async (subscription: Subscription) => {
+    await copyToClipboard(subscription.url)
+    setCopiedId(subscription.id)
     setTimeout(() => setCopiedId(null), 2000)
   }
 
@@ -116,7 +114,8 @@ export function Subscriptions() {
                       style={{ paddingLeft: 8, paddingRight: 24, borderRadius: isLast ? '0 0 16px 0' : undefined }}
                     >
                       <div className="flex items-center gap-0.5 justify-end">
-                        <Button variant="ghost" size="icon" onClick={() => copy(sub.id, sub.token)}>
+                        <Button variant="ghost" size="icon" aria-label="Скопировать ссылку" disabled={!sub.url}
+                          onClick={() => copy(sub)}>
                           {copiedId === sub.id
                             ? <Check className="w-4 h-4 text-success" />
                             : <Copy className="w-4 h-4" />}
@@ -125,7 +124,8 @@ export function Subscriptions() {
                           onClick={() => setQrSubscription(sub)}>
                           <QrCode className="w-4 h-4" />
                         </Button>
-                        <Button variant="ghost" size="icon" onClick={() => window.open(subUrl(sub.token), '_blank')}>
+                        <Button variant="ghost" size="icon" aria-label="Открыть ссылку" disabled={!sub.url}
+                          onClick={() => window.open(sub.url, '_blank', 'noopener,noreferrer')}>
                           <ExternalLink className="w-4 h-4" />
                         </Button>
                         <Button
@@ -158,36 +158,21 @@ export function Subscriptions() {
 }
 
 function SubscriptionQR({ subscription, onClose }: { subscription: Subscription; onClose: () => void }) {
-  const isLoopback = (hostname: string) => hostname === 'localhost' || hostname.endsWith('.localhost') ||
-    hostname.startsWith('127.') || hostname === '[::1]'
-  const [address, setAddress] = useState(() => isLoopback(window.location.hostname) ? '' : window.location.origin)
-  let url = ''
-  try {
-    const base = new URL(address)
-    if (['https:', 'http:'].includes(base.protocol) && !isLoopback(base.hostname) && !base.username && !base.password) {
-      url = new URL(`/sub/${subscription.token}`, base.origin).href
-    }
-  } catch {
-    // Keep the QR hidden until the address is valid.
-  }
-
   return (
     <Dialog open onClose={onClose} title="QR-код подписки" description={subscription.name}>
       <div className="space-y-4">
-        <Input label="Адрес панели для телефона" placeholder="https://vpn.example.com" value={address}
-          onChange={event => setAddress(event.target.value)} />
-        {url ? (
+        {subscription.url ? (
           <>
             <div className="mx-auto w-fit rounded-xl bg-white">
-              <QRCodeSVG value={url} size={240} marginSize={4} title="Ссылка на подписку" />
+              <QRCodeSVG value={subscription.url} size={240} marginSize={4} title="Ссылка на подписку" />
             </div>
             <p className="text-center text-[13px] text-sub">Открой сканер QR в VPN-клиенте и наведи камеру на код.</p>
-            <Button className="w-full" variant="outline" onClick={() => void copyToClipboard(url)}>
+            <Button className="w-full" variant="outline" onClick={() => void copyToClipboard(subscription.url)}>
               <Copy className="w-4 h-4" /> Скопировать ссылку
             </Button>
           </>
         ) : (
-          <p className="text-[13px] text-sub">Укажи адрес панели, доступный телефону. Localhost открывается только на этом компьютере.</p>
+          <p className="text-[13px] text-sub">У главной ноды не настроен публичный адрес подписок.</p>
         )}
       </div>
     </Dialog>
