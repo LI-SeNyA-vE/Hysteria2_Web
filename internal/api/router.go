@@ -72,6 +72,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 
 		r.Get("/api/servers", s.handleListServers)
 		r.Patch("/api/servers/{id}", s.handleUpdateServer)
+		r.Put("/api/servers/{id}/route", s.handleRoute)
 		r.Get("/api/servers/{id}/logs", s.handleGetServerLogs)
 		r.Get("/api/servers/{id}/config", s.handleGetNodeConfig)
 		r.Put("/api/servers/{id}/config", s.handleUpdateNodeConfig)

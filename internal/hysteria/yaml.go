@@ -84,6 +84,16 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 		outbound = m.currentCascade
 		m.mu.Unlock()
 	}
+	// A cold start or manual reload may precede the first route sync.
+	if outbound == nil {
+		var main models.Server
+		if err := m.db.Select("cascade_target").Where("name = ?", "main").Limit(1).Find(&main).Error; err != nil {
+			return err
+		}
+		if main.CascadeTarget != "" && main.CascadeTarget != "@direct" {
+			return fmt.Errorf("ожидается готовность выбранного Узла 2")
+		}
+	}
 	// Загружаем активных пользователей
 	var users []models.User
 	_ = m.db.Where("is_active = ?", true).Find(&users).Error

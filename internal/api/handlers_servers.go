@@ -134,3 +134,33 @@ func formatUptime(d time.Duration) string {
 	}
 	return fmt.Sprintf("%dм", minutes)
 }
+
+// An empty target preserves the original automatic selection by lowest ID.
+func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	var req struct {
+		Target *string `json:"target"`
+	}
+	if err != nil || id == 0 || json.NewDecoder(r.Body).Decode(&req) != nil || req.Target == nil {
+		writeErr(w, 400, "Укажите вход и маршрут")
+		return
+	}
+	target := *req.Target
+	if target != "" && target != "@direct" {
+		var exit models.Server
+		if s.db.Where("role = ? AND name = ?", models.RoleNode2, target).First(&exit).Error != nil || exit.PublicIP == "" || exit.CertSHA256 == "" {
+			writeErr(w, 400, "Выберите Узел 2 с адресом и сертификатом")
+			return
+		}
+	}
+	result := s.db.Model(&models.Server{}).Where("id = ? AND role IN ?", id, []string{models.RoleNode1, models.RoleMainNode1}).Update("cascade_target", target)
+	if result.Error != nil {
+		writeErr(w, 500, "Не удалось сохранить маршрут")
+		return
+	}
+	if result.RowsAffected != 1 {
+		writeErr(w, 404, "Входной узел не найден")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -81,9 +81,7 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 			"cert_sha256":  req.CertSHA256,
 			"last_seen_at": &now,
 		}
-		if req.CascadeTarget != "" {
-			updates["cascade_target"] = req.CascadeTarget
-		}
+		// The installer supplies the initial route only. Main owns subsequent changes.
 		r.db.Model(&s).Updates(updates)
 	}
 	log.Printf("cluster: нода «%s» зарегистрирована (роль: %s, ip: %s)", req.Name, req.Role, req.PublicIP)
@@ -151,7 +149,9 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig {
 	statsSecret, _ := r.db.GetSetting(models.SettingStatsSecret)
 	var srvRecord models.Server
-	_ = r.db.Where("name = ?", serverName).First(&srvRecord).Error
+	if err := r.db.Where("name = ?", serverName).First(&srvRecord).Error; err != nil {
+		return DesiredNodeConfig{Run: false, Version: configVersion(NodeServerConfig{}, nil, false)}
+	}
 	config := r.db.HysteriaConfig(srvRecord)
 
 	// Каскадные учётные данные — генерируются один раз и хранятся в Settings.
@@ -178,6 +178,10 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 			users[u.Name] = u.Password
 		}
 		cascadeClient = r.buildCascadeClientForNode1(srvRecord.CascadeTarget, cascadeUser, cascadePass)
+		// A missing explicitly selected exit must never imply direct egress.
+		if srvRecord.CascadeTarget != "" && srvRecord.CascadeTarget != "@direct" && cascadeClient == nil {
+			runNode = false
+		}
 		// Не запускаем hysteria без юзеров — он отказывается стартовать с пустым userpass
 		if len(users) == 0 {
 			runNode = false
@@ -242,7 +246,7 @@ func (r *Registry) buildCascadeClientForNode1(cascadeTarget, cascadeUser, cascad
 	if err != nil {
 		return nil // node2 не найдена
 	}
-	if node2.CertSHA256 == "" {
+	if node2.CertSHA256 == "" || node2.PublicIP == "" {
 		return nil // ещё нет сертификата
 	}
 	config := r.db.HysteriaConfig(node2)
