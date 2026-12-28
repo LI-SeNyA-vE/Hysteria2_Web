@@ -1,3 +1,12 @@
+export class ApiError extends Error {
+  readonly suggestedPort?: number
+
+  constructor(message: string, suggestedPort?: number) {
+    super(message)
+    this.suggestedPort = suggestedPort
+  }
+}
+
 export function getToken() {
   return localStorage.getItem('auth_token')
 }
@@ -20,7 +29,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }))
-    throw new Error((err as { message?: string }).message ?? `HTTP ${res.status}`)
+    throw new ApiError(err.message ?? `HTTP ${res.status}`, err.suggestedPort)
   }
 
   if (res.status === 204) return undefined as T

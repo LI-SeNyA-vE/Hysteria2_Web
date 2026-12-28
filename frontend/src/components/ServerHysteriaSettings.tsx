@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
+import { ApiError } from '@/api/client'
 import { getNodeConfig, saveNodeConfig, getServerACME, issueServerACME } from '@/api/servers'
 import { getHysteriaStatus, installHysteria, reloadConfig, regenerateCert, startHysteria, stopHysteria } from '@/api/hysteria'
 import { Button } from '@/components/ui/button'
@@ -84,6 +85,8 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
     },
   })
 
+  const suggestedPort = save.error instanceof ApiError ? save.error.suggestedPort : undefined
+
   return (
     <div>
       {metadata && (
@@ -136,6 +139,11 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
       {(dirty || saved || save.isError || (section !== 'service' && section !== 'overview')) && (
         <div className="sticky -bottom-1 mt-6 border-t border-white/10 bg-[#18181f] py-3.5">
           {save.isError && <p role="alert" className="mb-3 text-[13px] text-danger">{save.error.message}</p>}
+          {suggestedPort && (
+            <Button size="sm" onClick={() => update({ port: String(suggestedPort) })}>
+              Подставить UDP {suggestedPort}
+            </Button>
+          )}
           {dirty && !validPort && <p role="alert" className="mb-3 text-[13px] text-danger">Укажи порт от 1 до 65535 в разделе «Подключение».</p>}
           {bandwidthConflict && <p role="alert" className="mb-3 text-[13px] text-danger">Отключи игнорирование полосы клиента или очисти лимиты в разделе «Скорость».</p>}
           <div className="flex flex-wrap items-center justify-between gap-3">
