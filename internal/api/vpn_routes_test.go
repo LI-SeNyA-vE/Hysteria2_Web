@@ -76,3 +76,116 @@ func TestSharedRoutes(t *testing.T) {
 		t.Fatal("lost unrelated route")
 	}
 }
+
+func TestRouteNames(t *testing.T) {
+	dir := t.TempDir()
+	d, err := db.Open("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"entry", "west", "east"} {
+		v := models.Server{Name: name, Role: "node2", PublicIP: name + ".example", Hy2Port: 443, CertSHA256: "pin", Hy2Version: "v2.14.1"}
+		if i == 0 {
+			v.Role = "node1"
+			v.SupportsRoutes = true
+			v.DisplayName = "RU"
+		}
+		if err := d.Create(&v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range []string{"entry · напрямую", "entry → west", "Мой маршрут"} {
+		r := models.VPNRoute{Name: name, EntryID: 1, ExitID: []uint{0, 2, 3}[i], Secret: "keep", Excluded: []uint{1}}
+		if err := d.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sqlDB, err := d.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.Close()
+	d, err = db.Open("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(nil, d, false, nil, cluster.NewRegistry(d), nil, "")
+	check := func(names []string, flags []bool) {
+		t.Helper()
+		var rows []models.VPNRoute
+		if err := d.Order("id").Find(&rows).Error; err != nil || len(rows) != 3 {
+			t.Fatal(err, len(rows))
+		}
+		for i, r := range rows {
+			if r.Name != names[i] || r.AutoName == nil || *r.AutoName != flags[i] || r.Secret != "keep" || len(r.Excluded) != 1 || r.Excluded[0] != 1 {
+				t.Fatalf("route %d: unexpected name or settings %q", i, r.Name)
+			}
+		}
+	}
+	check([]string{"RU · напрямую", "RU → west", "Мой маршрут"}, []bool{true, true, false})
+	rename := func(id uint, name string) {
+		t.Helper()
+		if err := d.RenameServer(id, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename(1, "Москва")
+	rename(2, "NL")
+	rename(3, "NL")
+	check([]string{"Москва · напрямую", "Москва → NL", "Мой маршрут"}, []bool{true, true, false})
+	w := httptest.NewRecorder()
+	s.resetRouteNames(w, httptest.NewRequest("POST", "/", nil))
+	if w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	check([]string{"Москва · напрямую", "Москва → NL", "Мой маршрут"}, []bool{true, true, false})
+	rename(3, "DE")
+	save := func(body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.saveVPNRoute(w, httptest.NewRequest("PUT", "/", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	save(`{"id":3,"entryId":1,"exitId":3,"autoName":true,"excluded":[1]}`)
+	save(`{"id":1,"entryId":1,"exitId":0,"autoName":false,"name":"Москва · напрямую","excluded":[1]}`)
+	rename(1, "RU")
+	check([]string{"Москва · напрямую", "RU → NL", "RU → DE"}, []bool{false, true, true})
+	w = httptest.NewRecorder()
+	s.resetRouteNames(w, httptest.NewRequest("POST", "/", nil))
+	if w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	check([]string{"RU · напрямую", "RU → NL", "RU → DE"}, []bool{true, true, true})
+	if d.RenameServer(3, "NL") == nil {
+		t.Fatal("expected name collision")
+	}
+	var server models.Server
+	if err := d.First(&server, 3).Error; err != nil || server.DisplayName != "DE" {
+		t.Fatal("rename was not rolled back")
+	}
+	user := models.User{ID: 2, Name: "test", UUID: "example", Password: "test"}
+	profile := func() *url.URL {
+		t.Helper()
+		uris, err := s.subscriptionURIs(httptest.NewRequest("GET", "/", nil), user, "test")
+		if err != nil || len(uris) != 3 {
+			t.Fatal(err, len(uris))
+		}
+		u, err := url.Parse(uris[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	before := profile()
+	rename(2, "Amsterdam")
+	after := profile()
+	if before.Fragment != "RU → NL" || after.Fragment != "RU → Amsterdam" {
+		t.Fatal("incorrect subscription labels")
+	}
+	before.Fragment = after.Fragment
+	if before.String() != after.String() {
+		t.Fatal("profile credentials or endpoint changed")
+	}
+}

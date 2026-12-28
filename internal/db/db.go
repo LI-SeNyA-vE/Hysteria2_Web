@@ -56,6 +56,9 @@ func Open(dsn, dataDir string) (*DB, error) {
 		return nil, fmt.Errorf("миграция: %w", err)
 	}
 
+	if err := g.Transaction(func(tx *gorm.DB) error { return syncRouteNames(tx, 0) }); err != nil {
+		return nil, fmt.Errorf("названия маршрутов: %w", err)
+	}
 	d := &DB{g}
 	d.seedDefaultUser()
 	return d, nil

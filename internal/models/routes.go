@@ -10,6 +10,7 @@ import (
 // A zero exit means direct egress. Exclusions apply only to this route.
 type VPNRoute struct {
 	ID       uint   `json:"id"`
+	AutoName *bool  `json:"autoName"`
 	Name     string `json:"name" gorm:"uniqueIndex"`
 	EntryID  uint   `json:"entryId" gorm:"uniqueIndex:vpn_path"`
 	ExitID   uint   `json:"exitId" gorm:"uniqueIndex:vpn_path"`
@@ -26,4 +27,17 @@ func (r VPNRoute) Login(u User) (string, string) {
 
 func (s Server) CanRoute() bool {
 	return (s.Role == RoleMainNode1 || s.Role == RoleNode1 && s.SupportsRoutes) && SupportsACL(s.Hy2Version)
+}
+
+func RouteName(entry, exit Server) string {
+	label := func(s Server) string {
+		if s.DisplayName != "" {
+			return s.DisplayName
+		}
+		return s.Name
+	}
+	if exit.ID == 0 {
+		return label(entry) + " · напрямую"
+	}
+	return label(entry) + " → " + label(exit)
 }

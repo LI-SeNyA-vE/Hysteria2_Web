@@ -24,6 +24,7 @@ func (s *Server) listVPNRoutes(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID       uint   `json:"id"`
+		AutoName *bool  `json:"autoName"`
 		Name     string `json:"name"`
 		EntryID  uint   `json:"entryId"`
 		ExitID   *uint  `json:"exitId"`
@@ -34,21 +35,28 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(in.Name)
-	if name == "" || len(name) > 200 || strings.ContainsAny(name, "\r\n") {
-		writeErr(w, 400, "Проверьте название")
-		return
-	}
 	var entry models.Server
 	if s.db.First(&entry, in.EntryID).Error != nil || !entry.CanRoute() {
 		writeErr(w, 400, "Выберите вход с новым агентом и Hysteria 2.14 или новее")
 		return
 	}
+	var exit models.Server
 	if *in.ExitID != 0 {
-		var exit models.Server
 		if s.db.First(&exit, *in.ExitID).Error != nil || !toServerDTO(exit).ExitReady {
 			writeErr(w, 400, "Выберите Узел 2 с адресом и сертификатом")
 			return
 		}
+	}
+	auto := name == ""
+	if in.AutoName != nil {
+		auto = *in.AutoName
+	}
+	if auto {
+		name = models.RouteName(entry, exit)
+	}
+	if name == "" || len(name) > 200 || strings.ContainsAny(name, "\r\n") {
+		writeErr(w, 400, "Проверьте название маршрута (до 200 байт)")
+		return
 	}
 	slices.Sort(in.Excluded)
 	in.Excluded = slices.Compact(in.Excluded)
@@ -67,6 +75,7 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 	if v.EntryID != in.EntryID || v.ExitID != *in.ExitID {
 		v.Secret = rand.Text()
 	}
+	v.AutoName = &auto
 	v.Name = name
 	v.EntryID = in.EntryID
 	v.ExitID = *in.ExitID
@@ -116,4 +125,12 @@ func (s *Server) routeURIs(r *http.Request, u models.User, routes []models.VPNRo
 		return nil, errNoServer
 	}
 	return uris, nil
+}
+
+func (s *Server) resetRouteNames(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.ResetRouteNames(); err != nil {
+		writeErr(w, 409, "Названия не изменены. Проверьте доступность серверов, длину и уникальность имён.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

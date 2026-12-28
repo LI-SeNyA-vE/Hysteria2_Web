@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -74,8 +75,13 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверный JSON")
 		return
 	}
-	if err := s.db.Model(&models.Server{}).Where("id = ?", id).Update("display_name", req.DisplayName).Error; err != nil {
-		writeErr(w, http.StatusInternalServerError, "ошибка сохранения")
+	name := strings.TrimSpace(req.DisplayName)
+	if id == 0 || strings.ContainsAny(name, "\r\n") {
+		writeErr(w, 400, "Проверьте имя сервера")
+		return
+	}
+	if err := s.db.RenameServer(uint(id), name); err != nil {
+		writeErr(w, http.StatusConflict, "Не удалось сохранить имя. Проверьте длину и уникальность названий маршрутов.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
