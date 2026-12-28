@@ -1,6 +1,9 @@
+import { RouteEditor, type VPNRoute } from '@/components/RouteEditor'
+import { apiFetch } from '@/api/client'
+import { getUsers } from '@/api/users'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, ChevronDown, Globe2, Network, RefreshCw, Server as ServerIcon, Waypoints } from 'lucide-react'
+import { ArrowRight, ChevronDown, Globe2, Pencil, Plus, Server as ServerIcon, Waypoints } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { getServers, saveRoute } from '@/api/servers'
 import { Button } from '@/components/ui/button'
@@ -107,36 +110,88 @@ function RouteRow({ entry, exits }: { entry: Server, exits: Server[] }) {
 
 export function Cascade() {
   const query = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
+  const list = useQuery({ queryKey: ['vpn-routes'], queryFn: () => apiFetch<VPNRoute[]>('/vpn-routes') })
+  const users = useQuery({ queryKey: ['users'], queryFn: getUsers })
+  const [edit, setEdit] = useState<VPNRoute>()
+  const [filter, setFilter] = useState(0)
   const servers = query.data ?? []
   const entries = servers.filter(s => s.role === 'node1' || s.role === 'main_node1')
   const exits = servers.filter(s => s.role === 'node2')
-  return (
-    <div className="@container max-w-[1160px] px-4 py-7 md:px-10 md:py-10">
-      <header className="flex items-center justify-between gap-3 mb-2">
-        <h1 className="text-[22px] font-semibold tracking-tight">Маршруты VPN</h1>
-        <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => query.refetch()}>
-          <RefreshCw className="size-3.5" /> Обновить
-        </Button>
-      </header>
-      <p className="text-sm text-sub mb-7">Каждая строка — отдельный вход. Выбери в центре, через какой сервер выпускать трафик.</p>
-      {query.isError && <p role="alert" className="text-danger mb-4">Не удалось обновить маршруты. Проверь связь с Main.</p>}
-      {query.isPending && <p>Загружаем маршруты…</p>}
-      {query.isSuccess && !entries.length && <p>Для первого маршрута добавь Узел 1 в разделе «Серверы».</p>}
-      {!!entries.length && <div className="rounded-2xl bg-elevated border border-white/10 divide-y divide-white/10">
-        {entries.map(entry => <RouteRow key={entry.id} entry={entry} exits={exits} />)}
-      </div>}
-      <div className="flex items-center justify-between gap-3 mt-7 mb-3">
-        <h2 className="font-medium flex items-center gap-2"><Network className="size-4 text-sub" /> Выходные узлы</h2>
-        <Link className="text-sm text-[#ab9bff] hover:underline" to="/servers">К серверам</Link>
-      </div>
-      {query.isSuccess && !exits.length && <p className="text-sm text-sub">Для каскада подключи сервер с ролью «Узел 2».</p>}
-      {exits.map(s => <div key={s.id} className="flex flex-wrap gap-x-4 gap-y-1 py-3 items-center border-t border-white/10 text-sm">
-        <span className="font-medium break-all">{title(s)}</span>
-        <span className="text-sub break-all mr-auto">{s.publicIp}</span>
-        {!s.exitReady && <span className="text-warning">Нет адреса или сертификата</span>}
-        <Health server={s} />
-      </div>)}
-      <p className="text-xs text-sub mt-5">Схема показывает настройки Main и состояние служб. Фактический IP выхода не проверяется.</p>
+  const routes = list.data ?? []
+  const visible = routes.filter(r => !filter || !r.excluded?.includes(filter))
+  const ready = users.isSuccess && query.isSuccess && list.isSuccess
+  const add = () => {
+    const paths = entries.flatMap(e => [0, ...exits.filter(s => s.exitReady).map(s => s.id)].map(exitId => ({ entryId: e.id, exitId })))
+    const free = paths.find(p => entries.some(s => s.id === p.entryId && s.supportsRoutes) &&
+      !routes.some(r => r.entryId === p.entryId && r.exitId === p.exitId))
+    setEdit({ id: 0, name: '', entryId: free?.entryId ?? entries[0].id, exitId: free?.exitId ?? 0, excluded: [] })
+  }
+  return <div className="@container max-w-[1160px] px-4 py-7 md:px-10 md:py-10">
+    <header className="flex flex-wrap gap-3 justify-between items-center">
+      <h1 className="text-[22px] font-semibold tracking-tight">Маршруты VPN</h1>
+      <Button onClick={add} disabled={!ready || !entries.length}><Plus className="size-4" />Добавить маршрут</Button>
+    </header>
+    <p className="text-sm text-sub mt-2">Каждый маршрут появится в подписке отдельным профилем. Один вход можно использовать несколько раз.</p>
+    <div className="flex items-center flex-wrap justify-between gap-3 mt-8 mb-4">
+      <h2 className="font-medium">{filter ? 'В подписке' : 'Все маршруты'} · {visible.length}</h2>
+      <label className="text-sm text-sub">Показать
+        <select className="ml-3 h-9 max-w-48 rounded-lg bg-elevated text-text px-3 border border-white/10"
+          value={filter} onChange={e => setFilter(Number(e.target.value))}>
+          <option value={0}>Все маршруты</option>
+          {users.data?.map(u => <option value={u.id} key={u.id}>{u.name}</option>)}
+        </select>
+      </label>
     </div>
-  )
+    {(query.isError || list.isError || users.isError) && <p role="alert" className="text-danger">Не удалось загрузить данные. Проверь связь с Main.</p>}
+    {(query.isPending || list.isPending || users.isPending) && <p>Загружаем маршруты…</p>}
+    {ready && !visible.length && <p className="py-7 text-sub">{!entries.length ? 'Сначала добавь входной сервер.' :
+      routes.length ? 'Для этого пользователя нет доступных маршрутов.' : 'Общих маршрутов пока нет. Подписки используют прежние настройки.'}</p>}
+    {!!visible.length && <div className="rounded-2xl bg-elevated border border-white/10 divide-y divide-white/10">
+      {visible.map(r => {
+        const entry = entries.find(s => s.id === r.entryId)
+        const exit = exits.find(s => s.id === r.exitId)
+        const direct = !r.exitId
+        const unavailable = !entry?.supportsRoutes || (!direct && !exit?.exitReady)
+        const tone = unavailable ? 'text-warning' : direct ? 'text-[#52caba]' : 'text-[#ab9bff]'
+        return <section key={r.id} className="p-5 sm:px-6">
+          <div className="flex items-center gap-3 mb-4">
+            <h3 className="font-semibold break-all mr-auto">{r.name}</h3>
+            <span className="text-xs text-sub">{r.excluded?.length ? 'Исключений · ' + r.excluded.length : 'Для всех'}</span>
+            <Button size="sm" variant="outline" onClick={() => setEdit(r)} disabled={!ready} aria-label={'Изменить ' + r.name}>
+              <Pencil className="size-3.5" /><span className="hidden sm:inline">Изменить</span>
+            </Button>
+          </div>
+          <div className={'grid items-center @min-[590px]:grid-cols-[minmax(0,1.3fr)_9%_minmax(0,1.2fr)_9%_minmax(0,1fr)] gap-x-2 ' + tone}>
+            <div className="flex items-center gap-3">
+              <ServerIcon className="size-5 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-text text-sm break-all">{entry && title(entry)}</div>
+                <div className="text-xs text-sub break-all">{entry?.publicIp}</div>
+                {entry && <Health server={entry} />}
+              </div>
+            </div>
+            <Line />
+            <div className="flex items-center gap-3">
+              {direct ? <ArrowRight className="size-5 shrink-0" /> : <Waypoints className="size-5 shrink-0" />}
+              <div className="min-w-0">
+                <div className="text-sm font-medium break-all">{direct ? 'Напрямую' : exit && title(exit)}</div>
+                {exit && <><div className="text-xs text-sub break-all">{exit.publicIp}</div><Health server={exit} /></>}
+              </div>
+            </div>
+            <Line />
+            <div className="flex items-center gap-2"><Globe2 className="size-5" /><span className="text-text text-sm">Интернет</span></div>
+          </div>
+          {unavailable && <p className="mt-3 text-warning text-sm">Профиль недоступен. Проверь агент входа и сертификат выхода.</p>}
+        </section>
+      })}
+    </div>}
+    <p className="mt-4 text-xs text-sub">Показана конфигурация Main. После синхронизации узлов обнови подписку в клиенте.</p>
+    <details className="mt-8 border-t border-white/10 pt-5">
+      <summary className="cursor-pointer text-sub text-sm">Маршруты для одиночных ссылок</summary>
+      <p className="py-3 text-xs text-sub">Эти настройки действуют для обычных ссылок подключения, выданных в разделе «Пользователи».</p>
+      {entries.map(e => <RouteRow key={e.id} entry={e} exits={exits} />)}
+    </details>
+    <Link className="inline-block mt-5 text-sm text-[#ab9bff]" to="/servers">К серверам</Link>
+    {edit && <RouteEditor initial={edit} entries={entries} exits={exits} routes={routes} users={users.data ?? []} close={() => { setEdit(undefined); setFilter(0) }} />}
+  </div>
 }
