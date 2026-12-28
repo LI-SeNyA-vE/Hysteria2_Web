@@ -32,3 +32,13 @@ export const issueServerACME = (id: number, domain: string) =>
 
 export const saveRoute = (id: number, target: string) =>
   apiFetch<void>(`/servers/${id}/route`, { method: 'PUT', body: JSON.stringify({ target }) })
+
+export interface CertificateDNS {
+  expected: string[]
+  actual: string[]
+  ok: boolean
+  message: string
+}
+
+export const getCertificateDNS = (id: number, domain = '') =>
+  apiFetch<CertificateDNS>(`/servers/${id}/tls/dns?domain=${encodeURIComponent(domain)}`)

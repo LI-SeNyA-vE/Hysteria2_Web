@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
 import { ApiError } from '@/api/client'
-import { getNodeConfig, saveNodeConfig, getServerACME, issueServerACME } from '@/api/servers'
+import { CertificateDNSFields } from '@/components/CertificateDNSFields'
+import { getCertificateDNS, getNodeConfig, saveNodeConfig, getServerACME, issueServerACME } from '@/api/servers'
 import { getHysteriaStatus, installHysteria, reloadConfig, regenerateCert, startHysteria, stopHysteria } from '@/api/hysteria'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -193,6 +194,16 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
   const identity = sni || server.publicIp
   const [domainDraft, setDomainDraft] = useState<string | null>(null)
   const domain = domainDraft ?? (entry ? '' : identity)
+  const fixedDomain = entry ? acme.data?.domain.split('.').slice(1).join('.') : acmeState === 'active' ? acme.data?.domain : undefined
+  const dnsDomain = (fixedDomain || domain).trim().toLowerCase()
+  const dns = useMutation({ mutationFn: (name: string) => getCertificateDNS(server.id, name) })
+  const current = dns.variables === dnsDomain
+  const checked = current && dns.data?.ok
+  const dnsFields = (
+    <CertificateDNSFields id={server.id} domain={dnsDomain} wildcard={entry}
+      result={current ? dns.data : undefined} pending={current && dns.isPending}
+      error={current ? dns.error?.message : undefined} check={() => dns.mutate(dnsDomain)} />
+  )
   const issue = useMutation({
     mutationFn: () => issueServerACME(server.id, domain.trim()),
     onSuccess: data => { qc.setQueryData(acmeKey, data); onChanged() },
@@ -258,6 +269,7 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
           {certificate?.domain ? (
             <>
               <p className="break-all font-mono text-sm text-text">{certificate.domain}</p>
+              {dnsFields}
               {certificate.state === 'active' && !certificate.error && (
                 <p className="text-[13px] text-success">Автопродление включено. Обнови подписку или заново импортируй одиночную ссылку.</p>
               )}
@@ -265,13 +277,13 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
             </>
           ) : certificate && !certificate.error && (
             <>
-              <p className="text-[13px] leading-relaxed text-sub">Одна настройка для всех текущих и новых узлов 1. Каждый узел получит свой сертификат Let's Encrypt. Ключ останется на узле.</p>
+              <p className="text-[13px] leading-relaxed text-sub">Одна настройка для всех текущих и новых узлов 1. Каждый узел получит свой сертификат Let's Encrypt. До включения обнови панели на узлах.</p>
               <Input id="node-tls-zone" label="Поддомен для узлов" value={domain} placeholder="vpn.example.com"
                 tooltip="Выбери отдельный поддомен без звёздочки. После включения он закрепится за входными узлами."
-                onChange={event => setDomainDraft(event.target.value)} />
-              <p className="text-[13px] leading-relaxed text-sub">Направь DNS-запись <code className="break-all text-text">*.{domain.trim() || 'vpn.example.com'}</code> на IP Main. Открой TCP 80 на Main. Обнови панели на узлах до включения.</p>
+                onChange={event => { dns.reset(); issue.reset(); setDomainDraft(event.target.value) }} />
+              {dnsFields}
               <p className="text-[13px] text-warning">При смене сертификата узел перезапустит Hysteria. Пользователям нужно будет обновить подписку или получить новую ссылку.</p>
-              <Button size="sm" variant="outline" type="button" loading={issue.isPending} disabled={!domain.trim()}
+              <Button size="sm" variant="outline" type="button" loading={issue.isPending} disabled={!checked}
                 onClick={() => { if (window.confirm(`Закрепить ${domain.trim()} за всеми входными узлами и включить автоматический выпуск?`)) issue.mutate() }}>
                 Включить для всех входных узлов
               </Button>
@@ -284,15 +296,18 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
       {local && (
         <section className="space-y-3 border-t border-white/10 pt-4">
           <h4 className="text-sm font-semibold text-text">Выпуск сертификата Let's Encrypt</h4>
-          <p className="text-[13px] text-dim">Для HTTP-01 домен должен вести на этот сервер, а TCP 80 должен быть открыт и свободен.</p>
           {acme.data?.state === 'active' ? (
-            <p className="text-[13px] text-success">Автообновление включено для {acme.data.domain}.</p>
+            <>
+              <p className="text-[13px] text-success">Автообновление включено для {acme.data.domain}.</p>
+              {dnsFields}
+            </>
           ) : (
             <>
-              <Input id="server-acme-domain" label="Домен для сертификата" value={domain} onChange={event => setDomainDraft(event.target.value)}
+              <Input id="server-acme-domain" label="Домен для сертификата" value={domain} onChange={event => { dns.reset(); issue.reset(); setDomainDraft(event.target.value) }}
                 tooltip="Имя должно совпадать с адресом подключения или сохранённым SNI. Выпуск не меняет текущий сертификат до успешной проверки." />
+              {dnsFields}
               <Button size="sm" variant="outline" type="button" loading={issue.isPending}
-                disabled={!domain.trim() || acme.data?.state === 'issuing' || !acme.data}
+                disabled={!checked || acme.data?.state === 'issuing' || !acme.data}
                 onClick={() => issue.mutate()}>
                 {acme.data?.state === 'issuing' ? 'Проверяем домен…' : 'Выпустить сертификат'}
               </Button>
