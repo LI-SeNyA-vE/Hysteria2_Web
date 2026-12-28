@@ -12,7 +12,7 @@ const NAV = [
   { to: '/servers',       icon: Server,          label: 'Серверы'       },
   { to: '/users',         icon: Users,           label: 'Пользователи'  },
   { to: '/subscriptions', icon: Link2,           label: 'Подписки'      },
-  { to: '/cascade',       icon: GitBranch,       label: 'Каскад'        },
+  { to: '/cascade',       icon: GitBranch,       label: 'Маршруты трафика' },
   { to: '/logs',          icon: ScrollText,      label: 'Логи'          },
 ]
 

@@ -28,8 +28,18 @@ export function Users() {
   const [uriCopied, setUriCopied]   = useState(false)
 
   const { data: users = [] }  = useQuery({ queryKey: ['users'],           queryFn: getUsers,           placeholderData: [] })
-  const { data: servers = [] } = useQuery({ queryKey: ['servers'], queryFn: getServers, placeholderData: [] })
+  const { data: servers = [], isPending: loadingServers, isError: serverError } = useQuery({ queryKey: ['servers'], queryFn: getServers })
   const vpnServers = servers.filter(server => server.role === 'main_node1' || server.role === 'node1')
+  const assignedServer = (user: User) => user.serverId
+    ? servers.find(s => s.id === user.serverId)
+    : vpnServers.find(s => s.role === 'main_node1' && s.name === 'main')
+  function serverLabel(user: User) {
+    const server = assignedServer(user)
+    if (server) return server.displayName || (server.name === 'main' ? 'Main' : server.name)
+    if (loadingServers) return 'Загрузка…'
+    if (serverError) return 'Ошибка загрузки'
+    return user.serverId ? 'Сервер недоступен' : 'Не назначен'
+  }
   const connection = useQuery({
     queryKey: ['user-connection', qrUser?.id],
     queryFn: () => getUserConnection(qrUser!.id),
@@ -62,7 +72,11 @@ export function Users() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
   })
 
-  const filtered = users.filter(u => u.name.toLowerCase().includes(search.toLowerCase()))
+  const term = search.trim().toLowerCase()
+  const filtered = users.filter(u => {
+    const server = assignedServer(u)
+    return [u.name, server?.name, server?.displayName, server?.publicIp].some(value => value?.toLowerCase().includes(term))
+  })
 
   const handleUriCopy = async (uri: string) => {
     await copyToClipboard(uri)
@@ -90,14 +104,15 @@ export function Users() {
       {/* Поиск */}
       <div className="relative" style={{ marginBottom: 20, maxWidth: 300 }}>
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-dim pointer-events-none" />
-        <Input placeholder="Поиск…" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
+        <Input placeholder="Имя, сервер или IP" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
       </div>
 
-      <div style={TABLE_BOX}>
+      <div style={TABLE_BOX} className="overflow-x-auto">
         <table className="w-full border-collapse" style={{ borderRadius: 16 }}>
           <thead>
             <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
               <Th first>Пользователь</Th>
+              <Th>Сервер ссылки</Th>
               <Th>Трафик</Th>
               <Th>Срок</Th>
               <Th>Статус</Th>
@@ -107,7 +122,7 @@ export function Users() {
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ borderRadius: '0 0 16px 16px' }}>
+                <td colSpan={6} style={{ borderRadius: '0 0 16px 16px' }}>
                   <div className="flex flex-col items-center py-20 gap-4">
                     <div
                       className="w-12 h-12 rounded-2xl flex items-center justify-center"
@@ -128,6 +143,7 @@ export function Users() {
               </tr>
             ) : (
               filtered.map((user, idx) => {
+                const server = assignedServer(user)
                 const pct = user.trafficLimitGb > 0
                   ? (user.trafficUsedGb / user.trafficLimitGb) * 100 : 0
                 const expiry = formatExpiry(user.expireAt)
@@ -146,6 +162,12 @@ export function Users() {
                       style={{ paddingLeft: 28, paddingRight: 20, borderRadius: isLast ? '0 0 0 16px' : undefined }}
                     >
                       {user.name}
+                    </td>
+                    <td className="px-5 py-5 min-w-40 max-w-60 [overflow-wrap:anywhere]">
+                      <div className="text-sm">{serverLabel(user)}</div>
+                      {server && <div className="text-xs text-sub mt-1">
+                        {server.role === 'main_node1' || server.role === 'node1' ? server.publicIp : 'Вход VPN недоступен'}
+                      </div>}
                     </td>
                     <td className="px-5 py-5" style={{ minWidth: 190 }}>
                       <div className="text-[13px] text-dim" style={{ marginBottom: 8 }}>
@@ -207,7 +229,7 @@ export function Users() {
       />
 
       {/* QR-диалог */}
-      <Dialog open={!!qrUser} onClose={() => setQrUser(null)} title="Подключение" description={qrUser?.name ?? ''}>
+      <Dialog open={!!qrUser} onClose={() => setQrUser(null)} title="Подключение" description={qrUser ? qrUser.name + ' · ' + serverLabel(qrUser) : ''}>
         {qrUser && connection.isFetching && <p className="text-[13px] text-dim">Загружаем профиль…</p>}
         {qrUser && connection.isError && <p role="alert" className="text-[13px] text-danger">{connection.error.message}</p>}
         {qrUser && connection.data && !connection.isFetching && !connection.isError && (() => {

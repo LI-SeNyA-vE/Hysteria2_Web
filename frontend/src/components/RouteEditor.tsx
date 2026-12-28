@@ -17,6 +17,7 @@ const title = (s: Server) => s.displayName || s.name
 const field = 'w-full mt-1.5 px-3 h-10 text-sm text-text rounded-lg bg-hover border border-white/10 focus:outline-accent'
 type Props = {
   initial: VPNRoute
+  servers: Server[]
   entries: Server[]
   exits: Server[]
   users: User[]
@@ -24,7 +25,7 @@ type Props = {
   close: () => void
 }
 
-export function RouteEditor({ initial, entries, exits, users, routes, close }: Props) {
+export function RouteEditor({ initial, servers, entries, exits, users, routes, close }: Props) {
   const qc = useQueryClient()
   const [entryId, setEntry] = useState(initial.entryId)
   const [exitId, setExit] = useState(initial.exitId)
@@ -33,6 +34,10 @@ export function RouteEditor({ initial, entries, exits, users, routes, close }: P
   const [deleting, setDeleting] = useState(false)
   const entry = entries.find(s => s.id === entryId)
   const exit = exits.find(s => s.id === exitId)
+  const unavailable = (id: number) => {
+    const server = servers.find(s => s.id === id)
+    return server ? title(server) : 'Сервер №' + id
+  }
   const suggested = entry ? title(entry) + (exit ? ' → ' + title(exit) : ' · напрямую') : ''
   const duplicate = routes.some(r => r.id !== initial.id && r.entryId === entryId && r.exitId === exitId)
   const save = useMutation({
@@ -47,16 +52,19 @@ export function RouteEditor({ initial, entries, exits, users, routes, close }: P
   return <Dialog open title={deleting ? 'Удалить маршрут?' : initial.id ? 'Изменить маршрут' : 'Добавить маршрут'}
     className="max-h-[90dvh] overflow-y-auto" onClose={() => !save.isPending && close()}>
     <form className="space-y-5 text-sm text-sub" onSubmit={e => { e.preventDefault(); save.mutate() }}>
-      {deleting ? <p>«{initial.name}» исчезнет из подписок после обновления. {routes.length === 1 && 'Это последний общий маршрут. Вернутся прежние настройки подписок.'}</p> : <>
+      {deleting ? <p>«{initial.name}» исчезнет из подписок после обновления. {routes.length === 1 && 'Без общих маршрутов панель формирует подписку по индивидуальным настройкам пользователя и назначенному серверу.'}</p> : <>
         <label className="block">Вход
           <select className={field} value={entryId} onChange={e => setEntry(Number(e.target.value))}>
+            {!entry && <option value={entryId} disabled>{unavailable(entryId)} · вход недоступен</option>}
             {entries.map(s => <option key={s.id} value={s.id}>{title(s)} · {s.publicIp}</option>)}
           </select>
         </label>
-        {!entry?.supportsRoutes && <p className="text-warning">Обнови агент входа и Hysteria до версии 2.14 или новее.</p>}
+        {!entry && <p className="text-warning">Выбери сервер с ролью «Узел 1» или «Главный + Узел 1».</p>}
+        {entry && !entry.supportsRoutes && <p className="text-warning">Обнови агент входа и Hysteria до версии 2.14 или новее.</p>}
         <label className="block">Выход
           <select className={field} value={exitId} onChange={e => setExit(Number(e.target.value))}>
             <option value={0}>Напрямую в интернет</option>
+            {!!exitId && !exit && <option value={exitId} disabled>{unavailable(exitId)} · выход недоступен</option>}
             {exits.map(s => <option key={s.id} value={s.id} disabled={!s.exitReady}>{title(s)} · {s.publicIp}{!s.exitReady && ' · не готов'}</option>)}
           </select>
         </label>
@@ -75,7 +83,7 @@ export function RouteEditor({ initial, entries, exits, users, routes, close }: P
             </label>)}
           </div>
         </fieldset>
-        {!routes.length && <p className="text-warning">Первый общий маршрут заменит прежний список профилей во всех подписках. Добавь остальные выходы до обновления клиентов.</p>}
+        {!routes.length && <p className="text-warning">После сохранения во всех подписках будут только маршруты из этого списка с учётом доступа пользователя.</p>}
       </>}
       {save.error && <p role="alert" className="text-danger">{save.error.message}</p>}
       <div className="flex flex-wrap gap-2 justify-end">
