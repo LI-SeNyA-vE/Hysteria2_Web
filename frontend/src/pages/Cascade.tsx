@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, Globe2, Pencil, Plus, Server as ServerIcon, Waypoints } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getServers, saveRoute } from '@/api/servers'
+import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import type { Server } from '@/types'
 
@@ -121,13 +122,23 @@ export function Cascade() {
   const entries = servers.filter(s => s.role === 'node1' || s.role === 'main_node1')
   const exits = servers.filter(s => s.role === 'node2')
   const routes = list.data ?? []
+  const qc = useQueryClient()
+  const [confirmReset, setConfirmReset] = useState(false)
+  const customCount = routes.filter(route => !route.autoName).length
+  const reset = useMutation({
+    mutationFn: () => apiFetch<void>('/vpn-routes/auto-names', { method: 'POST' }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['vpn-routes'] })
+      setConfirmReset(false)
+    },
+  })
   const visible = routes.filter(r => !filter || !r.excluded?.includes(filter))
   const ready = users.isSuccess && query.isSuccess && list.isSuccess
   const add = () => {
     const paths = entries.flatMap(e => [0, ...exits.filter(s => s.exitReady).map(s => s.id)].map(exitId => ({ entryId: e.id, exitId })))
     const free = paths.find(p => entries.some(s => s.id === p.entryId && s.supportsRoutes) &&
       !routes.some(r => r.entryId === p.entryId && r.exitId === p.exitId))
-    setEdit({ id: 0, name: '', entryId: free?.entryId ?? entries[0].id, exitId: free?.exitId ?? 0, excluded: [] })
+    setEdit({ id: 0, name: '', autoName: true, entryId: free?.entryId ?? entries[0].id, exitId: free?.exitId ?? 0, excluded: [] })
   }
   return <div className="@container max-w-[1160px] px-4 py-7 md:px-10 md:py-10">
     <h1 className="text-[22px] font-semibold tracking-tight">Маршруты трафика</h1>
@@ -158,6 +169,8 @@ export function Cascade() {
       </header>
       {!!routes.length && <div className="flex items-center flex-wrap justify-between gap-3 mt-8 mb-4">
         <h2 className="font-medium">{filter ? 'В подписке' : 'Все маршруты'} · {visible.length}</h2>
+        <button className="text-sm text-indigo-300 hover:text-text disabled:text-dim" disabled={!ready}
+          onClick={() => { reset.reset(); setConfirmReset(true) }}>Автоназвания для всех</button>
         <label className="text-sm text-sub">Показать
           <select className="ml-3 h-9 max-w-48 rounded-lg bg-elevated text-text px-3 border border-white/10"
             value={filter} onChange={e => setFilter(Number(e.target.value))}>
@@ -216,6 +229,14 @@ export function Cascade() {
       {!!visible.length && <p className="mt-4 text-xs text-sub">После синхронизации серверов обнови подписку в VPN-клиенте.</p>}
     </>}
     <Link className="inline-block mt-5 text-sm text-[#ab9bff]" to="/servers">К серверам</Link>
+    {confirmReset && <Dialog open title="Включить автоназвания для всех маршрутов?" onClose={() => !reset.isPending && setConfirmReset(false)}>
+      <p className="text-sm text-sub">Всего маршрутов — {routes.length}. Ручных названий — {customCount}. Панель заменит их именами серверов, включая маршруты вне фильтра. Пользователи увидят изменения после обновления подписки.</p>
+      {reset.error && <p role="alert" className="mt-3 text-sm text-danger">{reset.error.message}</p>}
+      <div className="flex flex-wrap justify-end gap-2 mt-6">
+        <Button variant="outline" disabled={reset.isPending} onClick={() => setConfirmReset(false)}>Отмена</Button>
+        <Button loading={reset.isPending} disabled={reset.isPending} onClick={() => reset.mutate()}>Применить ко всем</Button>
+      </div>
+    </Dialog>}
     {edit && <RouteEditor initial={edit} servers={servers} entries={entries} exits={exits} routes={routes} users={users.data ?? []} close={() => { setEdit(undefined); setFilter(0) }} />}
   </div>
 }

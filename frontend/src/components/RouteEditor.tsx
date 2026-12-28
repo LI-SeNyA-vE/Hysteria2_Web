@@ -8,6 +8,7 @@ import type { Server, User } from '@/types'
 export type VPNRoute = {
   id: number
   name: string
+  autoName: boolean
   entryId: number
   exitId: number
   excluded: number[] | null
@@ -29,7 +30,7 @@ export function RouteEditor({ initial, servers, entries, exits, users, routes, c
   const qc = useQueryClient()
   const [entryId, setEntry] = useState(initial.entryId)
   const [exitId, setExit] = useState(initial.exitId)
-  const [name, setName] = useState(initial.name)
+  const [name, setName] = useState(initial.autoName ? '' : initial.name)
   const [excluded, setExcluded] = useState(initial.excluded ?? [])
   const [deleting, setDeleting] = useState(false)
   const entry = entries.find(s => s.id === entryId)
@@ -44,7 +45,7 @@ export function RouteEditor({ initial, servers, entries, exits, users, routes, c
     mutationFn: () => deleting
       ? apiFetch<void>('/vpn-routes/' + initial.id, { method: 'DELETE' })
       : apiFetch<void>('/vpn-routes', { method: 'PUT', body: JSON.stringify({
-        id: initial.id, entryId, exitId, name: name.trim() || suggested,
+        id: initial.id, entryId, exitId, name: name.trim(), autoName: !name.trim(),
         excluded: excluded.filter(id => users.some(u => u.id === id)),
       }) }),
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['vpn-routes'] }); close() },
@@ -72,6 +73,12 @@ export function RouteEditor({ initial, servers, entries, exits, users, routes, c
         <label className="block">Название в VPN-клиенте
           <input className={field} placeholder={suggested} value={name} onChange={e => setName(e.target.value)} />
         </label>
+        <div className="flex items-center justify-between gap-3 text-xs">
+          {name.trim() ? <>
+            <span>Своё название останется при переименовании серверов.</span>
+            <button type="button" className="shrink-0 text-indigo-300 hover:text-text" onClick={() => setName('')}>Вернуть автоназвание</button>
+          </> : <span>Автоматически по именам серверов. Введи своё название, чтобы закрепить его.</span>}
+        </div>
         <fieldset>
           <legend className="text-text mb-1">Доступ к маршруту</legend>
           <p className="text-xs mb-2">По умолчанию доступен всем, включая новых пользователей. Сними отметку, чтобы исключить пользователя.</p>

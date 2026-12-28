@@ -70,15 +70,24 @@ export function Servers() {
     },
   })
 
+  const mainVersion = servers.find(s => s.role === 'main' || s.role === 'main_node1')?.panelVersion
   const nodes = servers.filter(s => s.role !== 'main' && s.role !== 'main_node1')
+
+  const differing = nodes.filter(s => s.panelVersion && mainVersion && s.panelVersion !== mainVersion).length
+  const unknown = nodes.filter(s => !s.panelVersion).length
 
   return (
     <div className="min-h-screen" style={{ padding: '40px 48px' }}>
       {isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось обновить статусы серверов.</p>}
-      <div className="flex items-center justify-between" style={{ marginBottom: 28 }}>
+      <div className="flex flex-wrap gap-3 items-center justify-between" style={{ marginBottom: 28 }}>
         <div>
           <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>Серверы</h1>
-          <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>Узлы каскадной сети</p>
+          {mainVersion && <div className="mt-1.5 flex flex-wrap gap-x-3 text-[13px] text-sub">
+            <span>Main · {mainVersion}</span>
+            {differing > 0 && <span className="text-warning">Другая версия у нод · {differing}</span>}
+            {unknown > 0 && <span>Версия неизвестна · {unknown}</span>}
+            {nodes.length > 0 && !differing && !unknown && <span>Все ноды на той же версии</span>}
+          </div>}
         </div>
         <div className="flex items-center gap-2">
           {nodes.length > 0 && (
@@ -146,6 +155,12 @@ export function Servers() {
                     <div className="space-y-3">
                       <InfoRow label="IP адрес"  value={server.publicIp}      />
                       <InfoRow label="Порт"       value={`:${server.hy2Port}`} />
+                      <InfoRow label="Версия панели" value={
+                        <span className={mainVersion && server.panelVersion && server.panelVersion !== mainVersion ? 'text-warning' : 'text-text'}
+                          title={server.connectionStatus === 'offline' ? 'Последняя известная версия' : undefined}>
+                          {server.panelVersion || 'Нет данных'}
+                        </span>
+                      } />
                       <InfoRow label="Hysteria2"  value={
                         <span className="flex items-center gap-1.5">
                           <span className={`w-1.5 h-1.5 rounded-full ${server.hy2Running ? 'bg-green-400' : 'bg-slate-500'}`} />
@@ -167,7 +182,10 @@ export function Servers() {
         server={servers.find(s => s.id === detailServer?.id) ?? null}
         onClose={() => setDetailServer(null)}
         onOpenLogs={s => { setDetailServer(null); setLogsServer(s) }}
-        onRenamed={() => qc.invalidateQueries({ queryKey: ['servers'] })}
+        onRenamed={() => {
+          qc.invalidateQueries({ queryKey: ['servers'] })
+          qc.invalidateQueries({ queryKey: ['vpn-routes'] })
+        }}
       />
       <ServerLogsDialog server={logsServer} onClose={() => setLogsServer(null)} />
     </div>
@@ -246,6 +264,7 @@ function ServerDetailDialog({
                 </div>
               </div>
 
+              {renameMut.error && <p role="alert" className="text-sm text-danger">{renameMut.error.message}</p>}
               {/* Статус панели */}
               <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
                 <p className="text-[12px] font-medium text-sub mb-3">Состояние</p>
@@ -257,7 +276,7 @@ function ServerDetailDialog({
                   </span>
                 } />
                 {server.hy2Version && <InfoRow label="Версия Hysteria2" value={server.hy2Version} />}
-                {server.panelVersion && <InfoRow label="Версия панели" value={server.panelVersion} />}
+                <InfoRow label="Версия панели" value={server.panelVersion || 'Нет данных'} />
               </div>
 
               {/* Сетевые параметры */}
@@ -600,7 +619,7 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-[13px] text-dim">{label}</span>
-      <span className="text-[14px] text-sub font-medium">{value}</span>
+      <span className="text-[14px] text-sub font-medium ml-2 min-w-0 text-right [overflow-wrap:anywhere]">{value}</span>
     </div>
   )
 }
