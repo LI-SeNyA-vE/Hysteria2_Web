@@ -7,5 +7,6 @@ export interface UpdateInfo {
   releaseUrl: string
 }
 
+export const getPanelVersion = () => apiFetch<{ currentVersion: string }>('/update/version')
 export const checkUpdate = () => apiFetch<UpdateInfo>('/update/check')
 export const applyUpdate = () => apiFetch<{ message: string; version: string }>('/update/apply', { method: 'POST' })

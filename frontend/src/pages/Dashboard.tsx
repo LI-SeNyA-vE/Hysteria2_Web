@@ -37,9 +37,10 @@ export function Dashboard() {
     else if (isSuccess) setOffline(false)
   }, [isError, isSuccess])
 
-  const { data: updateInfo, isFetching: checkingUpdate, refetch: recheckUpdate } = useQuery({
+  const { data: updateInfo, error: checkError, isFetching: checkingUpdate, refetch: recheckUpdate } = useQuery({
     queryKey: ['update-check'],
     queryFn: checkUpdate,
+    staleTime: 60 * 60 * 1000,
     refetchInterval: 60 * 60 * 1000, // раз в час
     retry: false,
   })
@@ -50,7 +51,13 @@ export function Dashboard() {
   const startMut   = useMutation({ mutationFn: startHysteria,   onSuccess: invDelayed })
   const stopMut    = useMutation({ mutationFn: stopHysteria,    onSuccess: invDelayed })
   const reloadMut  = useMutation({ mutationFn: reloadConfig,    onSuccess: invDelayed })
-  const updateMut  = useMutation({ mutationFn: applyUpdate })
+  const updateMut = useMutation({
+    mutationFn: applyUpdate,
+    onSuccess: () => setTimeout(() => {
+      qc.invalidateQueries({ queryKey: ['panel-version'] })
+      qc.invalidateQueries({ queryKey: ['update-check'] })
+    }, 5000),
+  })
 
   const hyError = startMut.error?.message || reloadMut.error?.message || installMut.error?.message
 
@@ -76,14 +83,21 @@ export function Dashboard() {
           onClick={() => recheckUpdate()}
         >
           <RefreshCw className="w-3 h-3" />
-          {updateInfo && !updateInfo.updateAvailable && !checkingUpdate
+          {checkingUpdate ? 'Проверяем…' : checkError ? 'Повторить проверку'
+            : updateInfo?.currentVersion === 'dev' ? 'Проверить обновление'
+            : updateInfo && !updateInfo.updateAvailable
             ? `Актуально ${updateInfo.currentVersion}`
             : 'Проверить обновление'}
         </Button>
       </div>
 
       {/* Баннер обновления */}
-      {updateInfo?.updateAvailable && (
+      {(checkError || updateMut.error) && (
+        <p role="alert" className="mb-5 text-sm text-warning">
+          {checkError?.message || updateMut.error?.message}
+        </p>
+      )}
+      {!checkError && updateInfo?.updateAvailable && (
         <div
           className="rounded-2xl px-6 py-4 flex items-center justify-between"
           style={{

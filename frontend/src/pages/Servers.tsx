@@ -78,6 +78,7 @@ export function Servers() {
 
   return (
     <div className="min-h-screen" style={{ padding: '40px 48px' }}>
+      {pushMut.error && <p role="alert" className="mb-4 text-sm text-warning">{pushMut.error.message}</p>}
       {isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось обновить статусы серверов.</p>}
       <div className="flex flex-wrap gap-3 items-center justify-between" style={{ marginBottom: 28 }}>
         <div>

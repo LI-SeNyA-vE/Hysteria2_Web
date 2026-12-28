@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getPanelVersion } from '@/api/update'
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
@@ -18,6 +20,7 @@ const NAV = [
 
 export function Sidebar() {
   const navigate = useNavigate()
+  const version = useQuery({ queryKey: ['panel-version'], queryFn: getPanelVersion, refetchInterval: 60_000 })
   const [showPasswordDialog, setShowPasswordDialog] = useState(false)
 
   return (
@@ -79,6 +82,12 @@ export function Sidebar() {
 
       {/* Выход */}
       <div className="px-4 py-4" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <div className="flex items-center justify-between gap-2 px-4 pb-2 text-[12px] text-sub">
+          <span>H2 Panel</span>
+          <span className="font-mono text-right break-all text-indigo-300">
+            {version.data?.currentVersion ?? (version.isPending ? '…' : 'Нет данных')}
+          </span>
+        </div>
         <button
           onClick={() => setShowPasswordDialog(true)}
           className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-[15px] text-sub hover:text-text"
