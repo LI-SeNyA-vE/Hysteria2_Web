@@ -165,6 +165,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
 
 function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: string; sni: string; onChanged: () => void }) {
   const local = server.role === 'main_node1'
+  const entry = server.role === 'node1'
   const [copied, setCopied] = useState(false)
   const status = useQuery({ queryKey: ['hysteria-status'], queryFn: getHysteriaStatus, enabled: local, refetchInterval: 5_000 })
   const action = useMutation({
@@ -182,7 +183,7 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
   const acme = useQuery({
     queryKey: acmeKey,
     queryFn: () => getServerACME(server.id),
-    enabled: local,
+    enabled: local || entry,
     refetchInterval: query => query.state.data?.state === 'issuing' ? 2000 : 60_000,
   })
   const acmeState = acme.data?.state
@@ -191,7 +192,7 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
   }, [acmeState, qc, server.id])
   const identity = sni || server.publicIp
   const [domainDraft, setDomainDraft] = useState<string | null>(null)
-  const domain = domainDraft ?? identity
+  const domain = domainDraft ?? (entry ? '' : identity)
   const issue = useMutation({
     mutationFn: () => issueServerACME(server.id, domain.trim()),
     onSuccess: data => { qc.setQueryData(acmeKey, data); onChanged() },
@@ -251,6 +252,35 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
           </div>
         )}
       </div>
+      {entry && (
+        <section className="space-y-3 border-t border-white/10 pt-4">
+          <h4 className="text-sm font-semibold text-text">Сертификаты входных узлов</h4>
+          {certificate?.domain ? (
+            <>
+              <p className="break-all font-mono text-sm text-text">{certificate.domain}</p>
+              {certificate.state === 'active' && !certificate.error && (
+                <p className="text-[13px] text-success">Автопродление включено. Обнови подписку или заново импортируй одиночную ссылку.</p>
+              )}
+              {certificate.state === 'issuing' && !certificate.error && <p role="status">Узел получает сертификат…</p>}
+            </>
+          ) : certificate && !certificate.error && (
+            <>
+              <p className="text-[13px] leading-relaxed text-sub">Одна настройка для всех текущих и новых узлов 1. Каждый узел получит свой сертификат Let's Encrypt. Ключ останется на узле.</p>
+              <Input id="node-tls-zone" label="Поддомен для узлов" value={domain} placeholder="vpn.example.com"
+                tooltip="Выбери отдельный поддомен без звёздочки. После включения он закрепится за входными узлами."
+                onChange={event => setDomainDraft(event.target.value)} />
+              <p className="text-[13px] leading-relaxed text-sub">Направь DNS-запись <code className="break-all text-text">*.{domain.trim() || 'vpn.example.com'}</code> на IP Main. Открой TCP 80 на Main. Обнови панели на узлах до включения.</p>
+              <p className="text-[13px] text-warning">При смене сертификата узел перезапустит Hysteria. Пользователям нужно будет обновить подписку или получить новую ссылку.</p>
+              <Button size="sm" variant="outline" type="button" loading={issue.isPending} disabled={!domain.trim()}
+                onClick={() => { if (window.confirm(`Закрепить ${domain.trim()} за всеми входными узлами и включить автоматический выпуск?`)) issue.mutate() }}>
+                Включить для всех входных узлов
+              </Button>
+              <p className="text-[12px] text-dim">Включая выпуск, ты принимаешь <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer" className="underline">условия Let's Encrypt</a>.</p>
+            </>
+          )}
+          {(issue.error || acme.error || certificate?.error) && <p role="alert" className="text-[13px] text-danger">{issue.error?.message ?? acme.error?.message ?? certificate?.error}</p>}
+        </section>
+      )}
       {local && (
         <section className="space-y-3 border-t border-white/10 pt-4">
           <h4 className="text-sm font-semibold text-text">Выпуск сертификата Let's Encrypt</h4>
