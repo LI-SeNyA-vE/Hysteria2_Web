@@ -101,6 +101,9 @@ func main() {
 			log.Print("Задайте пароль администратора командой panel -init-admin-password с конфигурацией Main")
 		}
 		reg = cluster.NewRegistry(d)
+		if err := reg.InitTLS(ctx); err != nil {
+			log.Printf("ACME узлов: %v", err)
+		}
 	} else {
 		a = auth.NewNodeAuth(cfg.Main.Token)
 		log.Printf("Нода запущена (роль: %s, main: %s)", cfg.Role, cfg.Main.URL)
@@ -108,6 +111,9 @@ func main() {
 
 	if cfg.RunsHysteria() {
 		mgr = hysteria.NewWithPorts(cfg.DataDir, cfg.Hy2.Port, cfg.Hy2.StatsPort, cfg.Hy2.SocksPort, d)
+		if reg != nil {
+			mgr.ShareChallenges(&reg.Challenges)
+		}
 		if err := mgr.RestoreACME(ctx); err != nil {
 			log.Printf("не удалось запустить продление ACME: %v", err)
 		}

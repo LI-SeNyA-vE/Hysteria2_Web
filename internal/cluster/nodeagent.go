@@ -20,12 +20,14 @@ import (
 
 // NodeAgent работает на ноде: регистрируется на main и держит heartbeat-цикл.
 type NodeAgent struct {
-	cfg            *config.Config
-	mgr            *hysteria.Manager
-	statsSecret    string
-	lastVersion    int64
-	lastCertSHA256 string
-	lastPort       int
+	cfg                 *config.Config
+	mgr                 *hysteria.Manager
+	statsSecret         string
+	lastVersion         int64
+	lastCertSHA256      string
+	lastPort            int
+	nextTLS             time.Time
+	tlsDomain, tlsError string
 }
 
 func NewNodeAgent(cfg *config.Config, mgr *hysteria.Manager) *NodeAgent {
@@ -88,7 +90,8 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	req := HeartbeatRequest{SupportsRoutes: true, SupportsProfiles: true, SupportsPortCheck: true,
 		Name:         nodeName(a.cfg),
 		Running:      a.mgr.IsRunning(),
-		CertSHA256:   a.mgr.CertSHA256(),
+		CertSHA256:   a.lastCertSHA256,
+		TLS:          a.tlsReport(),
 		Usage:        map[string]UsageStat{},
 		Logs:         logs,
 		PanelVersion: version.Version,
@@ -134,7 +137,13 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 		return nil
 	}
 
-	if desired.Version == a.lastVersion {
+	a.tlsDomain = desired.TLSDomain
+	a.ensureTLS(desired.TLSDomain)
+	if err := a.mgr.ActivateNodeTLS(desired.TLSDomain); err != nil {
+		return err
+	}
+	pin := a.mgr.CertSHA256()
+	if desired.Version == a.lastVersion && pin == a.lastCertSHA256 {
 		return nil // конфиг не изменился
 	}
 	log.Printf("nodeagent: применяю конфиг версии %d", desired.Version)
@@ -163,7 +172,10 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 		a.lastPort = a.cfg.Hy2.Port
 	}
 	// Обновляем certSHA256 после возможной генерации
-	a.lastCertSHA256 = a.mgr.CertSHA256()
+	a.lastCertSHA256 = pin
+	if pin == "" && !a.mgr.HasExternalTLS() {
+		a.lastCertSHA256 = a.mgr.CertSHA256()
+	}
 	return nil
 }
 

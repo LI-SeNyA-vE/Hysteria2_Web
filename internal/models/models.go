@@ -27,6 +27,8 @@ type NodeInvite struct {
 type Server struct {
 	SupportsRoutes   bool
 	SupportsProfiles bool
+	NodeTLSName      string `gorm:"column:node_tls_name" json:"-"`
+	NodeTLSStatus    string `gorm:"column:node_tls_status" json:"-"`
 	NodeKeyHash      string `json:"-"`
 	ID               uint   `gorm:"primaryKey"`
 	Role             string `gorm:"index"`

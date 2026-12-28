@@ -32,9 +32,11 @@ type ACMEStatus struct {
 }
 
 type acmeControl struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	status ACMEStatus
+	mu         sync.Mutex
+	ctx        context.Context
+	status     ACMEStatus
+	challenges *Challenges
+	relay      func(context.Context, string) error
 }
 
 var acmeHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -67,6 +69,47 @@ func (m *Manager) ACMEStatus() ACMEStatus {
 	return status
 }
 
+func (m *Manager) ShareChallenges(c *Challenges) { m.acme.challenges = c }
+
+// StartNodeACME restores the last valid bundle synchronously, before YAML generation.
+func (m *Manager) StartNodeACME(domain string, relay func(context.Context, string) error) error {
+	if m.db != nil || relay == nil || !ValidDomain(domain) {
+		return errors.New("invalid node TLS configuration")
+	}
+	if m.acme.relay == nil && m.HasExternalTLS() {
+		return errors.New("на узле уже настроен внешний сертификат")
+	}
+	m.acme.relay = relay
+	cert := m.acmePath(domain)
+	if _, err := os.Stat(cert); err == nil {
+		if err := m.UseTLSFiles(cert, cert); err != nil {
+			return err
+		}
+		return m.startACME(domain, true)
+	}
+	return m.startACME(domain, false)
+}
+
+// ActivateNodeTLS runs on the agent loop so a new key and certificate
+// cannot become visible halfway through writing the server configuration.
+func (m *Manager) ActivateNodeTLS(domain string) error {
+	if m.db != nil || domain == "" || m.HasExternalTLS() {
+		return nil
+	}
+	m.acme.mu.Lock()
+	status := m.acme.status
+	m.acme.mu.Unlock()
+	if status.State != "active" || status.Domain != domain {
+		return nil
+	}
+	path := m.acmePath(domain)
+	return m.UseTLSFiles(path, path)
+}
+
+func ValidDomain(domain string) bool {
+	return len(domain) <= 253 && acmeHost.MatchString(domain) && net.ParseIP(domain) == nil
+}
+
 // RestoreACME starts automatic renewal for a previously issued certificate.
 func (m *Manager) RestoreACME(ctx context.Context) error {
 	m.acme.ctx = ctx
@@ -93,7 +136,7 @@ func (m *Manager) RestoreACME(ctx context.Context) error {
 // IssueACME starts a local HTTP-01 job. It leaves the active certificate unchanged until issuance succeeds.
 func (m *Manager) IssueACME(domain string) error {
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	if len(domain) > 253 || !acmeHost.MatchString(domain) || net.ParseIP(domain) != nil {
+	if !ValidDomain(domain) {
 		return errors.New("укажите полное доменное имя без схемы, порта или wildcard")
 	}
 	return m.startACME(domain, false)
@@ -102,41 +145,39 @@ func (m *Manager) IssueACME(domain string) error {
 func (m *Manager) startACME(domain string, restoring bool) error {
 	m.acme.mu.Lock()
 	defer m.acme.mu.Unlock()
-	if m.db == nil || m.acme.ctx == nil || m.acme.ctx.Err() != nil {
+	if (m.db == nil && m.acme.relay == nil) || m.acme.ctx == nil || m.acme.ctx.Err() != nil {
 		return errors.New("служба выпуска сертификатов недоступна на этом сервере")
 	}
 	if m.acme.status.State == "issuing" || m.acme.status.State == "active" {
 		return errors.New("выпуск или обновление сертификата уже настроены")
 	}
-	listener, err := net.Listen("tcp", ":80")
-	if err != nil {
-		return errors.New("HTTP-01 требует свободный TCP 80. Если его занимает Caddy, используйте его сертификат или DNS-01")
-	}
 	ctx := m.acme.ctx
+	if m.db != nil {
+		if m.acme.challenges == nil {
+			m.acme.challenges = &Challenges{}
+		}
+		if err := m.acme.challenges.Start(ctx); err != nil {
+			return err
+		}
+	}
 	m.acme.status = ACMEStatus{Domain: domain, State: "issuing"}
-	go m.runACME(ctx, domain, restoring, listener)
+	go m.runACME(ctx, domain, restoring)
 	return nil
 }
 
-func (m *Manager) runACME(ctx context.Context, domain string, restoring bool, listener net.Listener) {
+func (m *Manager) runACME(ctx context.Context, domain string, restoring bool) {
 	dir := filepath.Join(m.dataDir, "panel-acme")
 	issuer := autocert.Manager{
 		Prompt: autocert.AcceptTOS, Cache: autocert.DirCache(filepath.Join(dir, "cache")),
 		HostPolicy: autocert.HostWhitelist(domain),
 	}
-	httpServer := &http.Server{Handler: issuer.HTTPHandler(http.NotFoundHandler()), ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = httpServer.Serve(listener) }()
-	defer httpServer.Close()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = httpServer.Close()
-		case <-done:
-		}
-	}()
-
+	if m.db != nil {
+		handler := issuer.HTTPHandler(http.NotFoundHandler())
+		c := m.acme.challenges
+		c.mu.Lock()
+		c.local = handler
+		c.mu.Unlock()
+	}
 	report := func(state string, err error) {
 		status := ACMEStatus{Domain: domain, State: state}
 		if err != nil {
@@ -148,7 +189,13 @@ func (m *Manager) runACME(ctx context.Context, domain string, restoring bool, li
 	}
 	certPath := m.acmePath(domain)
 	refresh := func() error {
-		pair, err := issuer.GetCertificate(&tls.ClientHelloInfo{ServerName: domain, SupportedCurves: []tls.CurveID{tls.CurveP256}, SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256}})
+		var pair *tls.Certificate
+		var err error
+		if m.db == nil {
+			pair, err = m.nodeCertificate(ctx, domain)
+		} else {
+			pair, err = issuer.GetCertificate(&tls.ClientHelloInfo{ServerName: domain, SupportedCurves: []tls.CurveID{tls.CurveP256}, SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256}})
+		}
 		if err != nil {
 			return err
 		}
@@ -180,7 +227,7 @@ func (m *Manager) runACME(ctx context.Context, domain string, restoring bool, li
 	if ctx.Err() != nil {
 		return
 	}
-	if !restoring {
+	if !restoring && m.db != nil {
 		oldCert, oldKey := m.externalTLSPaths()
 		wasRunning := m.IsRunning()
 		restore := func() {

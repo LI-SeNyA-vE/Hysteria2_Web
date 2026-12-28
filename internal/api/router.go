@@ -118,6 +118,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 	r.Group(func(r chi.Router) {
 		r.Use(nodeTokenMiddleware(s.auth, public))
 		r.Post("/api/node/register", s.handleNodeRegister)
+		r.Post("/api/node/acme", s.handleNodeACME)
 		r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
 	})
 

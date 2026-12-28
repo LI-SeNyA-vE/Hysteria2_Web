@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -18,6 +19,7 @@ import (
 
 	"hysteria2-web/internal/db"
 	"hysteria2-web/internal/hyconfig"
+	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
 
@@ -27,6 +29,8 @@ const maxNodeLogLines = 500
 
 // Registry — серверная сторона протокола (работает на main).
 type Registry struct {
+	Challenges   hysteria.Challenges
+	tlsContext   context.Context
 	db           *db.DB
 	probeMu      sync.Mutex
 	probeID      uint64
@@ -83,8 +87,10 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 			"public_ip":         req.PublicIP,
 			"hy2_port":          req.Hy2Port,
 			"hy2_version":       req.Hy2Version,
-			"cert_sha256":       req.CertSHA256,
 			"last_seen_at":      &now,
+		}
+		if s.NodeTLSName == "" {
+			updates["cert_sha256"] = req.CertSHA256
 		}
 		// The installer supplies the initial route only. Main owns subsequent changes.
 		r.db.Model(&s).Updates(updates)
@@ -107,6 +113,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 		"supports_routes":   req.SupportsRoutes,
 		"supports_profiles": req.SupportsProfiles,
 	}
+	r.recordTLS(s, req, updates)
 	if req.CertSHA256 != "" && req.CertSHA256 != s.CertSHA256 {
 		updates["cert_sha256"] = req.CertSHA256
 	}
@@ -280,6 +287,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 	desiredVer, _ := r.db.GetSetting(models.SettingDesiredNodeVersion)
 
 	desired := DesiredNodeConfig{
+		TLSDomain:           r.NodeDomain(srvRecord),
 		ServerConfig:        serverCfg,
 		CascadeClient:       cascadeClient,
 		Run:                 runNode,

@@ -2,7 +2,10 @@
 // Ноды POST-ят heartbeats на main и получают DesiredNodeConfig в ответ (pull-модель).
 package cluster
 
-import "hysteria2-web/internal/hyconfig"
+import (
+	"hysteria2-web/internal/hyconfig"
+	"hysteria2-web/internal/hysteria"
+)
 
 // RegisterRequest — нода регистрируется на main при старте.
 type RegisterRequest struct {
@@ -28,6 +31,7 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	TLS               *hysteria.ACMEStatus `json:"tls,omitempty"`
 	SupportsRoutes    bool                 `json:"supportsRoutes,omitempty"`
 	SupportsProfiles  bool                 `json:"supportsProfiles,omitempty"`
 	KeyHash           string               `json:"-"`
@@ -62,6 +66,7 @@ type CascadeClientConfig = hyconfig.CascadeClientConfig
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.
 // Version меняется только при изменении контента — нода применяет только при version != lastApplied.
 type DesiredNodeConfig struct {
+	TLSDomain           string               `json:"tlsDomain,omitempty"`
 	PortCheck           *PortProbe           `json:"portCheck,omitempty"`
 	Version             int64                `json:"version"`
 	ServerConfig        NodeServerConfig     `json:"serverConfig"`

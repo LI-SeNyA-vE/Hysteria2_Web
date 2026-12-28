@@ -164,6 +164,10 @@ func (s *Server) userConnection(r *http.Request, user models.User, label string)
 		if err := s.manager.VerifyTLSIdentity(identity); err != nil {
 			return "", errors.New("сертификат сервера недействителен для адреса подключения: " + err.Error())
 		}
+	} else if server.Role == models.RoleNode1 && server.NodeTLSName != "" {
+		// Keep strict verification even when renewal is overdue.
+		trustedTLS = true
+		c.SNI = server.NodeTLSName
 	} else if c.CertSHA256 == "" {
 		return "", errors.New("сервер ещё не сообщил отпечаток сертификата")
 	}

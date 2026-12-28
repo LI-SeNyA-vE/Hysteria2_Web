@@ -5,12 +5,17 @@ import (
 	"net/http"
 	"strings"
 
+	"hysteria2-web/internal/cluster"
 	"hysteria2-web/internal/models"
 )
 
 func (s *Server) handleGetACME(w http.ResponseWriter, r *http.Request) {
 	server, ok := s.findHysteriaServer(w, r, "")
 	if !ok {
+		return
+	}
+	if server.Role == models.RoleNode1 && s.registry != nil {
+		writeJSON(w, 200, s.registry.TLSStatus(server))
 		return
 	}
 	if server.Role != models.RoleMainNode1 || s.manager == nil {
@@ -25,15 +30,23 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if server.Role != models.RoleMainNode1 || s.manager == nil {
-		writeErr(w, http.StatusNotImplemented, "выпуск доступен только на главном сервере")
-		return
-	}
 	var request struct {
 		Domain string `json:"domain"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
 		writeErr(w, http.StatusBadRequest, "неверный запрос")
+		return
+	}
+	if server.Role == models.RoleNode1 && s.registry != nil && server.NodeKeyHash != "" {
+		if err := s.registry.EnableTLS(request.Domain); err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 202, s.registry.TLSStatus(server))
+		return
+	}
+	if server.Role != models.RoleMainNode1 || s.manager == nil {
+		writeErr(w, 400, "выпуск недоступен")
 		return
 	}
 	config := s.db.HysteriaConfig(server)
@@ -50,4 +63,13 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.manager.ACMEStatus())
+}
+
+func (s *Server) handleNodeACME(w http.ResponseWriter, r *http.Request) {
+	var c cluster.Challenge
+	if s.registry == nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&c) != nil || s.registry.Authorize(requestNodeHash(r), c) != nil {
+		writeErr(w, 403, "проверка отклонена")
+		return
+	}
+	writeJSON(w, 200, struct{}{})
 }
