@@ -83,6 +83,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Get("/api/servers/{id}/logs", s.handleGetServerLogs)
 		r.Get("/api/servers/{id}/config", s.handleGetNodeConfig)
 		r.Put("/api/servers/{id}/config", s.handleUpdateNodeConfig)
+		r.Get("/api/servers/{id}/tls/dns", s.handleCertificateDNS)
 		r.Get("/api/servers/{id}/tls/acme", s.handleGetACME)
 		r.Post("/api/servers/{id}/tls/acme", s.handleIssueACME)
 		r.Delete("/api/servers/{id}", s.handleDeleteServer)

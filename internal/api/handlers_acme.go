@@ -73,3 +73,31 @@ func (s *Server) handleNodeACME(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, struct{}{})
 }
+
+func (s *Server) handleCertificateDNS(w http.ResponseWriter, r *http.Request) {
+	server, ok := s.findHysteriaServer(w, r, "")
+	if !ok {
+		return
+	}
+	if s.registry == nil || (server.Role != models.RoleNode1 && server.Role != models.RoleMainNode1) {
+		writeErr(w, 400, "Проверка DNS недоступна для этой роли.")
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if domain != "" && server.Role == models.RoleMainNode1 {
+		host := s.db.HysteriaConfig(server).SNI
+		if host == "" {
+			host = server.PublicIP
+		}
+		if !strings.EqualFold(domain, host) {
+			writeErr(w, 400, "Сначала сохрани этот домен в поле SNI на вкладке «Подключение».")
+			return
+		}
+	}
+	result, err := s.registry.CertificateDNS(r.Context(), domain, server.Role == models.RoleNode1)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, result)
+}

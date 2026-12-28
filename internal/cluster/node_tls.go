@@ -2,13 +2,10 @@ package cluster
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"slices"
 	"strings"
 	"time"
 
@@ -37,32 +34,6 @@ func (r *Registry) Zone() string {
 	return v
 }
 
-// Resolve a fresh label before committing the zone. Reject stale AAAA records too.
-func (r *Registry) checkZone(zone string) error {
-	var main models.Server
-	if r.db.Where("name = ?", "main").First(&main).Error != nil || main.PublicIP == "" {
-		return errors.New("сначала укажи публичный адрес Main")
-	}
-	ctx, cancel := context.WithTimeout(r.tlsContext, 6*time.Second)
-	defer cancel()
-	expected, err := net.DefaultResolver.LookupNetIP(ctx, "ip", main.PublicIP)
-	if err != nil {
-		return errors.New("не удалось определить IP Main")
-	}
-	var id [9]byte
-	rand.Read(id[:])
-	targets, err := net.DefaultResolver.LookupNetIP(ctx, "ip", fmt.Sprintf("n-%x.%s.", id, zone))
-	if err != nil || len(targets) == 0 {
-		return errors.New("не найдена DNS-запись *." + zone)
-	}
-	for _, ip := range targets {
-		if !slices.Contains(expected, ip) {
-			return errors.New("проверь A и AAAA для *." + zone + " — все адреса должны вести на Main")
-		}
-	}
-	return nil
-}
-
 func (r *Registry) EnableTLS(zone string) error {
 	zone = strings.ToLower(strings.TrimSpace(zone))
 	if !hysteria.ValidDomain(zone) || len(zone) > 231 {
@@ -71,8 +42,12 @@ func (r *Registry) EnableTLS(zone string) error {
 	if r.tlsContext == nil {
 		return errors.New("служба ACME недоступна")
 	}
-	if err := r.checkZone(zone); err != nil {
+	check, err := r.CertificateDNS(r.tlsContext, zone, true)
+	if err != nil {
 		return err
+	}
+	if !check.OK {
+		return errors.New(check.Message)
 	}
 	if err := r.Challenges.Start(r.tlsContext); err != nil {
 		return err
