@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"hysteria2-web/internal/models"
+	"hysteria2-web/internal/version"
 )
 
 // GiB — делитель для конвертации байтов в гигабайты, показываемые фронтом.
@@ -45,6 +46,9 @@ func connectionStatus(s models.Server, now time.Time) string {
 }
 
 func toServerDTO(s models.Server) serverDTO {
+	if s.Role == models.RoleMain || s.Role == models.RoleMainNode1 {
+		s.PanelVersion = version.Version
+	}
 	var lastSeen *string
 	if s.LastSeenAt != nil {
 		t := s.LastSeenAt.Format(time.RFC3339)

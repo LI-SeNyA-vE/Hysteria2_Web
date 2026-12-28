@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"hysteria2-web/internal/models"
+	"hysteria2-web/internal/version"
 )
 
 func TestConnectionStatus(t *testing.T) {
@@ -31,6 +32,20 @@ func TestConnectionStatus(t *testing.T) {
 			if got := connectionStatus(s, now); got != tc.want {
 				t.Errorf("%s %s: got %s, want %s", role, tc.age, got, tc.want)
 			}
+		}
+	}
+}
+
+func TestServerPanelVersion(t *testing.T) {
+	for _, tc := range []struct{ role, stored, want string }{
+		{models.RoleMain, "", version.Version},
+		{models.RoleMainNode1, "stale", version.Version},
+		{models.RoleNode1, "v2.1.36", "v2.1.36"},
+		{models.RoleNode2, "", ""},
+	} {
+		got := toServerDTO(models.Server{Role: tc.role, PanelVersion: tc.stored}).PanelVersion
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.role, got, tc.want)
 		}
 	}
 }
