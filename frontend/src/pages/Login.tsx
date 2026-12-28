@@ -74,7 +74,11 @@ export function Login() {
           />
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {new URLSearchParams(window.location.search).get('changed') === '1' && (
+              <p role="status" className="text-sm text-sub">Пароль изменён. Введите новый пароль.</p>
+            )}
             <Input
+              autoComplete="current-password"
               id="password"
               type="password"
               label="Пароль"

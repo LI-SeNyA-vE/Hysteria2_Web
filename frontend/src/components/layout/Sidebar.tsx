@@ -1,7 +1,9 @@
+import { useState } from 'react'
+import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Server, Users, Link2,
-  GitBranch, LogOut, Zap, ScrollText,
+  GitBranch, KeyRound, LogOut, Zap, ScrollText,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -16,6 +18,7 @@ const NAV = [
 
 export function Sidebar() {
   const navigate = useNavigate()
+  const [showPasswordDialog, setShowPasswordDialog] = useState(false)
 
   return (
     <aside
@@ -76,6 +79,14 @@ export function Sidebar() {
 
       {/* Выход */}
       <div className="px-4 py-4" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <button
+          onClick={() => setShowPasswordDialog(true)}
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-[15px] text-sub hover:text-text"
+        >
+          <KeyRound className="w-[17px] h-[17px] shrink-0" strokeWidth={1.75} />
+          Сменить пароль
+        </button>
+        {showPasswordDialog && <ChangePasswordDialog onClose={() => setShowPasswordDialog(false)} />}
         <button
           onClick={() => { localStorage.removeItem('auth_token'); navigate('/login') }}
           className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-[15px] text-dim hover:text-sub transition-all duration-100 group"
