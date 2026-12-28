@@ -10,6 +10,7 @@
 #   PANEL_STATS_PORT     — локальная статистика (TCP 9999)
 #   PANEL_SOCKS_PORT     — локальный SOCKS5 каскада (TCP 1080)
 #   PANEL_PUBLIC_URL     — https://домен:порт для подписок
+#   PANEL_FIREWALL      — auto (по умолчанию) или off для ручного управления
 #   PANEL_DATA_DIR       — директория данных                         (по умолч.: /var/lib/hysteria2-panel)
 #   PANEL_DB_DSN         — PostgreSQL DSN (если пусто — используется встроенный SQLite)
 #   PANEL_MAIN_URL       — URL главной панели    (обязателен для node1/node2)
@@ -96,11 +97,23 @@ if [[ -z "${PANEL_PUBLIC_IP:-}" ]]; then
     export PANEL_PUBLIC_IP
 fi
 "$stage/$ASSET_NAME" -config /dev/null -prepare-install > "$stage/panel.yaml"
+case "${PANEL_FIREWALL:-auto}" in
+    auto|off) ;;
+    *) error "PANEL_FIREWALL должен быть auto или off" ;;
+esac
 mkdir -p "$DATA_DIR"
 
 if [[ "$ROLE" != main ]]; then
     info "Проверяем установку Hysteria2"
     "$stage/$ASSET_NAME" -config "$stage/panel.yaml" -install-hysteria
+fi
+
+# Use the final selected ports without overriding them from the original environment.
+if [[ "${PANEL_FIREWALL:-auto}" == auto ]]; then
+    info "Проверяем локальный фаервол"
+    env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+        "$stage/$ASSET_NAME" -config "$stage/panel.yaml" -configure-firewall ||
+        error "Проверьте правила фаервола. Для ручной настройки используйте PANEL_FIREWALL=off"
 fi
 
 mv -f "$stage/$ASSET_NAME" "$BINARY"

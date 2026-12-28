@@ -28,6 +28,7 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", "panel.yaml", "путь к файлу конфигурации")
+	firewall := flag.Bool("configure-firewall", false, "разрешить публичные порты новой установки")
 	prepare := flag.Bool("prepare-install", false, "проверить порты и вывести YAML для новой установки")
 	installVPN := flag.Bool("install-hysteria", false, "установить Hysteria без запуска служб")
 	resetPassword := flag.Bool("reset-admin-password", false, "сменить пароль администратора в терминале")
@@ -43,6 +44,15 @@ func main() {
 		log.Fatalf("конфигурация: %v", err)
 	}
 
+	if *firewall {
+		if flag.NArg() != 0 || *installVPN || *prepare || *resetPassword || *initPassword {
+			log.Fatal("укажите только режим настройки фаервола")
+		}
+		if err := configureFirewall(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *resetPassword || *initPassword {
 		if flag.NArg() != 0 || *installVPN || *prepare || (*resetPassword && *initPassword) {
 			log.Fatal("укажите только режим смены пароля и конфигурацию")
