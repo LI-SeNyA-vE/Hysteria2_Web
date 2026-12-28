@@ -82,12 +82,15 @@ func (a *NodeAgent) register(ctx context.Context) error {
 }
 
 func (a *NodeAgent) heartbeat(ctx context.Context) error {
+	// Main only keeps the latest maxNodeLogLines per node.
+	logs := a.mgr.LogBuf().Lines()
+	logs = logs[max(0, len(logs)-maxNodeLogLines):]
 	req := HeartbeatRequest{SupportsRoutes: true, SupportsProfiles: true, SupportsPortCheck: true,
 		Name:         nodeName(a.cfg),
 		Running:      a.mgr.IsRunning(),
 		CertSHA256:   a.mgr.CertSHA256(),
 		Usage:        map[string]UsageStat{},
-		Logs:         a.mgr.LogBuf().Lines(),
+		Logs:         logs,
 		PanelVersion: version.Version,
 		Hy2Version:   a.mgr.InstalledVersion(),
 		Hy2Port:      a.lastPort,

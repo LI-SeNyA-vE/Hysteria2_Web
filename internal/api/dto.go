@@ -11,6 +11,7 @@ const GiB = 1 << 30
 
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
+	ConnectionStatus string  `json:"connectionStatus"`
 	SupportsRoutes   bool    `json:"supportsRoutes"`
 	SupportsProfiles bool    `json:"supportsProfiles"`
 	CascadeTarget    string  `json:"cascadeTarget"`
@@ -29,6 +30,20 @@ type serverDTO struct {
 	LastSeenAt       *string `json:"lastSeenAt"`
 }
 
+// Main timestamps heartbeats and evaluates their age on the same clock.
+func connectionStatus(s models.Server, now time.Time) string {
+	if s.Role == models.RoleMain || s.Role == models.RoleMainNode1 {
+		return "online"
+	}
+	if s.LastSeenAt == nil || now.Sub(*s.LastSeenAt) >= time.Minute {
+		return "offline"
+	}
+	if now.Sub(*s.LastSeenAt) >= 30*time.Second {
+		return "delayed"
+	}
+	return "online"
+}
+
 func toServerDTO(s models.Server) serverDTO {
 	var lastSeen *string
 	if s.LastSeenAt != nil {
@@ -36,6 +51,7 @@ func toServerDTO(s models.Server) serverDTO {
 		lastSeen = &t
 	}
 	return serverDTO{
+		ConnectionStatus: connectionStatus(s, time.Now()),
 		SupportsRoutes:   s.CanRoute(),
 		SupportsProfiles: (s.Role == models.RoleMainNode1 || s.SupportsProfiles) && models.SupportsACL(s.Hy2Version),
 		CascadeTarget:    s.CascadeTarget,
