@@ -21,7 +21,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   const res = await fetch(`/api${path}`, { ...options, headers })
 
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/login') {
     localStorage.removeItem('auth_token')
     window.location.href = '/login'
     throw new Error('Unauthorized')

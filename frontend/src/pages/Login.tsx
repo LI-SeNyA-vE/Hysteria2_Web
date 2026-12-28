@@ -33,8 +33,8 @@ export function Login() {
       const { token } = await login(password)
       localStorage.setItem('auth_token', token)
       navigate('/')
-    } catch {
-      setError('Неверный пароль')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Не удалось войти')
       setLoading(false)
     }
   }

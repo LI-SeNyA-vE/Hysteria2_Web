@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"hysteria2-web/internal/release"
@@ -48,10 +49,11 @@ func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := version.Version
+	baseVersion, _, _ := strings.Cut(current, "+")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"currentVersion":  current,
 		"latestVersion":   rel.TagName,
-		"updateAvailable": rel.TagName != current && current != "dev",
+		"updateAvailable": rel.TagName != baseVersion && current != "dev",
 		"releaseUrl":      rel.HTMLURL,
 	})
 }

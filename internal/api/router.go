@@ -30,6 +30,14 @@ func NewServer(a *auth.Auth, d *db.DB, dev bool, mgr *hysteria.Manager, reg *clu
 
 // Handler строит chi-роутер для всей панели.
 func (s *Server) Handler() http.Handler {
+	return s.panelHandler(false)
+}
+
+func (s *Server) PublicAdminHandler() http.Handler {
+	return s.panelHandler(true)
+}
+
+func (s *Server) panelHandler(public bool) http.Handler {
 	r := chi.NewRouter()
 	if s.db == nil {
 		return http.NotFoundHandler()
@@ -38,12 +46,18 @@ func (s *Server) Handler() http.Handler {
 	r.Use(middleware.NoCache)
 	r.Use(middleware.Recoverer)
 
-	if s.dev {
+	if public {
+		r.Use(publicHeaders)
+	} else if s.dev {
 		r.Use(corsDevMiddleware)
 	}
 
 	// Публичные маршруты.
-	r.Post("/api/login", s.handleLogin)
+	login := s.handleLogin
+	if public {
+		login = limitLogin(login)
+	}
+	r.Post("/api/login", login)
 
 	// Защищённые маршруты (JWT).
 	r.Group(func(r chi.Router) {
@@ -87,12 +101,14 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/logs", s.handleGetLogs)
 	})
 
-	// Нодовые маршруты (X-Node-Token, без JWT).
-	r.Group(func(r chi.Router) {
-		r.Use(nodeTokenMiddleware(s.auth))
-		r.Post("/api/node/register", s.handleNodeRegister)
-		r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
-	})
+	// Registration and heartbeat stay on the internal listener.
+	if !public {
+		r.Group(func(r chi.Router) {
+			r.Use(nodeTokenMiddleware(s.auth))
+			r.Post("/api/node/register", s.handleNodeRegister)
+			r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
+		})
+	}
 
 	if s.db != nil {
 		r.Get("/sub/{token}", s.handleGetSub)

@@ -21,6 +21,7 @@ type Config struct {
 	DataDir                  string `yaml:"dataDir"`
 	PublicIP                 string `yaml:"publicIp"`
 	PublicURL                string `yaml:"publicUrl"`
+	PublicAdmin              bool   `yaml:"publicAdmin"`
 	DisableSubscriptionHTTPS bool   `yaml:"disableSubscriptionHttps"`
 	Dev                      bool   `yaml:"dev"`
 	BootstrapNodeToken       string `yaml:"bootstrapNodeToken"`
@@ -186,7 +187,7 @@ func (c *Config) SubscriptionOrigin() string {
 	return (&url.URL{Scheme: "https", Host: host}).String()
 }
 
-// SubscriptionHTTPSAddr returns the listen address of the subscriptions-only HTTPS server.
+// SubscriptionHTTPSAddr returns the listen address of the public HTTPS server.
 func (c *Config) SubscriptionHTTPSAddr() string {
 	if c.DisableSubscriptionHTTPS {
 		return ""

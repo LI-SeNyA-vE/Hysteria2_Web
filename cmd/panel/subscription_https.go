@@ -26,7 +26,8 @@ func startSubscriptionHTTPS(cfg *config.Config, manager *hysteria.Manager, handl
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		TLSConfig: &tls.Config{
@@ -44,7 +45,7 @@ func startSubscriptionHTTPS(cfg *config.Config, manager *hysteria.Manager, handl
 		},
 	}
 	go func() {
-		log.Printf("HTTPS подписок слушает на %s", listener.Addr())
+		log.Printf("Публичный HTTPS на %s, админка: %t", listener.Addr(), cfg.PublicAdmin)
 		if err := server.ServeTLS(listener, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("HTTPS подписок: %v", err)
 		}

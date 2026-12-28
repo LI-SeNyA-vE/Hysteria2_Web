@@ -180,7 +180,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("HTTP сервер: %v", err)
 	}
-	publicSubscriptions := startSubscriptionHTTPS(cfg, mgr, panel.SubscriptionHandler())
+	publicHandler := panel.SubscriptionHandler()
+	if cfg.PublicAdmin {
+		publicHandler = panel.PublicAdminHandler()
+	}
+	publicHTTPS := startSubscriptionHTTPS(cfg, mgr, publicHandler)
 
 	go func() {
 		log.Printf("HTTP сервер запущен на %s (роль: %s)", adminListener.Addr(), cfg.Role)
@@ -198,9 +202,9 @@ func main() {
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if publicSubscriptions != nil {
-		if err := publicSubscriptions.Shutdown(shutCtx); err != nil {
-			log.Printf("завершение HTTPS подписок: %v", err)
+	if publicHTTPS != nil {
+		if err := publicHTTPS.Shutdown(shutCtx); err != nil {
+			log.Printf("завершение публичного HTTPS: %v", err)
 		}
 	}
 	if err := srv.Shutdown(shutCtx); err != nil {
