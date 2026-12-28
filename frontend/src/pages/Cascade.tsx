@@ -10,13 +10,12 @@ import { Button } from '@/components/ui/button'
 import type { Server } from '@/types'
 
 const title = (s: Server) => s.displayName || s.name
-const online = (s: Server) => s.role === 'main_node1' ||
-  (s.lastSeenAt && Date.now() - Date.parse(s.lastSeenAt) < 30_000)
-
 function Health({ server }: { server: Server }) {
-  const state = !online(server) ? 'Нет связи' : server.hy2Running ? 'VPN запущен' : 'VPN остановлен'
+  const { connectionStatus: status, hy2Running } = server
+  const state = status === 'offline' ? 'Нет связи' : status === 'delayed' ? 'Задержка связи'
+    : status !== 'online' ? 'Нет данных' : hy2Running ? 'VPN запущен' : 'VPN остановлен'
   return <span className="inline-flex items-center gap-1.5 text-xs text-sub">
-    <span className={`size-1.5 rounded-full ${!online(server) ? 'bg-danger' : server.hy2Running ? 'bg-success' : 'bg-warning'}`} />
+    <span className={`size-1.5 rounded-full ${status === 'offline' ? 'bg-danger' : status === 'online' && hy2Running ? 'bg-success' : 'bg-warning'}`} />
     {state}
   </span>
 }
@@ -80,7 +79,7 @@ function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], 
             <option value="">Авто · первый Узел 2</option>
             {blocked && !exit && <option disabled value={target}>{target} · отсутствует</option>}
             {exits.map(s => <option key={s.id} value={s.name} disabled={!s.exitReady}>
-              {title(s)} · {s.publicIp} {!s.exitReady ? '· не готов' : !online(s) ? '· нет связи' : ''}
+              {title(s)} · {s.publicIp} {!s.exitReady ? '· не готов' : s.connectionStatus === 'delayed' ? '· задержка связи' : s.connectionStatus === 'offline' ? '· нет связи' : ''}
             </option>)}
           </select>
         </div>
@@ -95,7 +94,7 @@ function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], 
       </div>
       {automatic && <p className="mt-4 text-xs text-sub">Автоматически выбирается первый добавленный Узел 2. Пока у него нет адреса или сертификата, трафик идёт напрямую.</p>}
       {blocked && <p className="mt-4 text-sm text-warning">Узел 2 недоступен. Выбери другой выход.</p>}
-      {!direct && exit?.exitReady && (!online(exit) || !exit.hy2Running) &&
+      {!direct && exit?.exitReady && (exit.connectionStatus === 'offline' || !exit.hy2Running) &&
         <p className="mt-4 text-sm text-warning">Проверь Узел 2. При обрыве связи прямого выхода не будет.</p>}
       {dirty && <div className="mt-5 flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs text-sub">Изменение затронет все одиночные ссылки на {title(entry)}. Возможен краткий разрыв соединения.</p>

@@ -37,20 +37,22 @@ const CARD_BOX = {
   boxShadow: '0 0 0 1px rgba(255,255,255,0.07), 0 1px 2px rgba(0,0,0,0.4), 0 4px 16px rgba(0,0,0,0.25)',
 }
 
-// Main-нода онлайн всегда (нет heartbeat-loop на себя), ноды — по lastSeenAt
-function isOnline(server: ServerType): boolean {
-  if (server.role === 'main' || server.role === 'main_node1') return true
-  if (!server.lastSeenAt) return false
-  return Date.now() - new Date(server.lastSeenAt).getTime() < 30_000
+function ConnectionBadge({ server }: { server: ServerType }) {
+  switch (server.connectionStatus) {
+    case 'online': return <Badge dot variant="success">В сети</Badge>
+    case 'delayed': return <Badge dot variant="warning">Задержка связи</Badge>
+    case 'offline': return <Badge dot variant="danger">Офлайн</Badge>
+    default: return <Badge dot variant="muted">Нет данных</Badge>
+  }
 }
 
 export function Servers() {
   const qc = useQueryClient()
-  const { data: servers = [], isFetching } = useQuery({
+  const { data: servers = [], isFetching, isError } = useQuery({
     queryKey: ['servers'],
     queryFn: getServers,
     placeholderData: [],
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
   })
 
   const isEmpty = servers.length === 0
@@ -72,6 +74,7 @@ export function Servers() {
 
   return (
     <div className="min-h-screen" style={{ padding: '40px 48px' }}>
+      {isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось обновить статусы серверов.</p>}
       <div className="flex items-center justify-between" style={{ marginBottom: 28 }}>
         <div>
           <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>Серверы</h1>
@@ -119,7 +122,6 @@ export function Servers() {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {servers.map(server => {
               const label = server.displayName || server.name
-              const online = isOnline(server)
               return (
                 <Card key={server.id}
                   className="cursor-pointer hover:ring-1 hover:ring-white/10 transition-all"
@@ -150,11 +152,7 @@ export function Servers() {
                           {server.hy2Version || '—'}
                         </span>
                       } />
-                      <InfoRow label="Статус"     value={
-                        online
-                          ? <Badge dot variant="success">В сети</Badge>
-                          : <Badge dot variant="danger">Оффлайн</Badge>
-                      } />
+                      <InfoRow label="Статус"     value={<ConnectionBadge server={server} />} />
                     </div>
                   </CardContent>
                 </Card>
@@ -187,12 +185,8 @@ function ServerDetailDialog({
   onRenamed: () => void
 }) {
   const [section, setSection] = useState<'overview' | HysteriaSection>('overview')
-  const [editName, setEditName] = useState('')
+  const [editName, setEditName] = useState(server?.displayName ?? '')
   const [nameSaved, setNameSaved] = useState(false)
-
-  useEffect(() => {
-    if (server) setEditName(server.displayName || '')
-  }, [server?.id])
 
   const renameMut = useMutation({
     mutationFn: () => updateServerName(server!.id, editName),
@@ -205,7 +199,6 @@ function ServerDetailDialog({
 
   if (!server) return null
 
-  const online = isOnline(server)
 
   return (
     <Dialog
@@ -256,11 +249,7 @@ function ServerDetailDialog({
               {/* Статус панели */}
               <div className="rounded-xl p-4 space-y-3" style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}>
                 <p className="text-[12px] font-medium text-sub mb-3">Состояние</p>
-                <InfoRow label="Панель" value={
-                  online
-                    ? <Badge dot variant="success">В сети</Badge>
-                    : <Badge dot variant="danger">Оффлайн</Badge>
-                } />
+                <InfoRow label="Панель" value={<ConnectionBadge server={server} />} />
                 <InfoRow label="Hysteria2" value={
                   <span className="flex items-center gap-1.5">
                     <span className={`w-1.5 h-1.5 rounded-full ${server.hy2Running ? 'bg-green-400' : 'bg-slate-500'}`} />
