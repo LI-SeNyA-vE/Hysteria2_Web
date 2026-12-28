@@ -29,3 +29,6 @@ export interface ServerACMEStatus {
 export const getServerACME = (id: number) => apiFetch<ServerACMEStatus>(`/servers/${id}/tls/acme`)
 export const issueServerACME = (id: number, domain: string) =>
   apiFetch<ServerACMEStatus>(`/servers/${id}/tls/acme`, { method: 'POST', body: JSON.stringify({ domain }) })
+
+export const saveRoute = (id: number, target: string) =>
+  apiFetch<void>(`/servers/${id}/route`, { method: 'PUT', body: JSON.stringify({ target }) })

@@ -1,6 +1,8 @@
 export type ServerRole = 'main' | 'node1' | 'node2' | 'main_node1'
 
 export interface Server {
+  cascadeTarget: string
+  exitReady: boolean
   id: number
   role: ServerRole
   name: string
