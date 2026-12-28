@@ -106,6 +106,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		}
 		r.Post("/api/servers/invites", s.handleNodeInvite)
 
+		r.Get("/api/update/version", s.handlePanelVersion)
 		r.Get("/api/update/check", s.handleCheckUpdate)
 		r.Post("/api/update/apply", s.handleApplyUpdate)
 		r.Post("/api/update/push-nodes", s.handlePushNodeUpdate)

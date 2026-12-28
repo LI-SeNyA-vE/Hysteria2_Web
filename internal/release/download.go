@@ -19,6 +19,9 @@ import (
 const Repository = "LI-SeNyA-vE/Hysteria2_Web"
 
 var tagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$`)
+
+func ValidTag(tag string) bool { return tagPattern.MatchString(tag) }
+
 var client = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" || len(via) > 8 {
 		return fmt.Errorf("недопустимое перенаправление при скачивании")
@@ -43,7 +46,7 @@ func open(ctx context.Context, url string) (io.ReadCloser, error) {
 }
 
 func UpdatePanel(ctx context.Context, tag string) error {
-	if !tagPattern.MatchString(tag) {
+	if !ValidTag(tag) {
 		return fmt.Errorf("неверная версия панели")
 	}
 	path, err := os.Executable()

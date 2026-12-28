@@ -20,26 +20,60 @@ type githubRelease struct {
 	HTMLURL string `json:"html_url"`
 }
 
+const releasesURL = "https://github.com/" + githubRepo + "/releases/"
+
 func fetchLatestRelease(ctx context.Context) (*githubRelease, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", githubRepo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	return lookupRelease(ctx, http.DefaultTransport)
+}
+
+func lookupRelease(ctx context.Context, transport http.RoundTripper) (*githubRelease, error) {
+	client := &http.Client{Transport: transport, Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// GitHub normally redirects /latest directly to the release tag. Only
+	// accept this repository's canonical URL; never follow arbitrary redirects.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL+"latest", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			if loc, err := resp.Location(); err == nil {
+				if tag, ok := strings.CutPrefix(loc.String(), releasesURL+"tag/"); ok && release.ValidTag(tag) {
+					return &githubRelease{TagName: tag, HTMLURL: loc.String()}, nil
+				}
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+githubRepo+"/releases/latest", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err = client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("GitHub недоступен. Повторите попытку позже")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") {
+		return nil, fmt.Errorf("исчерпан лимит запросов GitHub. Повторите попытку позже")
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github вернул %d", resp.StatusCode)
+		return nil, fmt.Errorf("GitHub вернул HTTP %d", resp.StatusCode)
 	}
 	var rel githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return nil, err
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil || !release.ValidTag(rel.TagName) {
+		return nil, fmt.Errorf("GitHub не сообщил корректную версию релиза")
 	}
+	rel.HTMLURL = releasesURL + "tag/" + rel.TagName
 	return &rel, nil
+}
+
+func (s *Server) handlePanelVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"currentVersion": version.Version})
 }
 
 func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
