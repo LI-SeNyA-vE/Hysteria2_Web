@@ -70,6 +70,9 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Put("/api/users/{id}", s.handleUpdateUser)
 		r.Delete("/api/users/{id}", s.handleDeleteUser)
 
+		r.Get("/api/vpn-routes", s.listVPNRoutes)
+		r.Put("/api/vpn-routes", s.saveVPNRoute)
+		r.Delete("/api/vpn-routes/{id}", s.deleteVPNRoute)
 		r.Get("/api/profile-pairs", s.listPairs)
 		r.Put("/api/profile-pairs", s.savePair)
 		r.Delete("/api/profile-pairs/{id}", s.deletePair)

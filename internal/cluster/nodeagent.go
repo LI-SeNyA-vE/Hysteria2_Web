@@ -65,7 +65,7 @@ func (a *NodeAgent) Run(ctx context.Context) {
 func (a *NodeAgent) register(ctx context.Context) error {
 	// Имя ноды: hostname если доступен, иначе роль (для Docker/dev)
 	name := nodeName(a.cfg)
-	req := RegisterRequest{SupportsProfiles: true,
+	req := RegisterRequest{SupportsRoutes: true, SupportsProfiles: true,
 		Role:          a.cfg.Role,
 		Name:          name,
 		PublicIP:      a.cfg.PublicIP,
@@ -82,7 +82,7 @@ func (a *NodeAgent) register(ctx context.Context) error {
 }
 
 func (a *NodeAgent) heartbeat(ctx context.Context) error {
-	req := HeartbeatRequest{SupportsProfiles: true, SupportsPortCheck: true,
+	req := HeartbeatRequest{SupportsRoutes: true, SupportsProfiles: true, SupportsPortCheck: true,
 		Name:         nodeName(a.cfg),
 		Running:      a.mgr.IsRunning(),
 		CertSHA256:   a.mgr.CertSHA256(),
@@ -137,6 +137,7 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 	log.Printf("nodeagent: применяю конфиг версии %d", desired.Version)
 
 	nc := hysteria.NodeConfig{
+		Routes:        desired.ServerConfig.Routes,
 		Port:          desired.ServerConfig.Port,
 		Transport:     desired.ServerConfig.Transport,
 		Users:         desired.ServerConfig.Users,
@@ -147,19 +148,7 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 		BandwidthDown: desired.ServerConfig.BandwidthDown,
 		Run:           desired.Run,
 	}
-	if desired.CascadeClient != nil {
-		nc.Cascade = &hysteria.NodeCascadeClient{
-			Exceptions:    desired.CascadeClient.Exceptions,
-			DefaultDirect: desired.CascadeClient.DefaultDirect,
-			ExitID:        desired.CascadeClient.ExitID,
-			ServerAddr:    desired.CascadeClient.ServerAddr,
-			UserName:      desired.CascadeClient.UserName,
-			Password:      desired.CascadeClient.Password,
-			ObfsPassword:  desired.CascadeClient.ObfsPassword,
-			PinSHA256:     desired.CascadeClient.PinSHA256,
-			SNI:           desired.CascadeClient.SNI,
-		}
-	}
+	nc.Cascade = desired.CascadeClient
 	if err := a.mgr.ApplyNodeConfig(ctx, nc); err != nil {
 		return fmt.Errorf("применение конфига: %w", err)
 	}

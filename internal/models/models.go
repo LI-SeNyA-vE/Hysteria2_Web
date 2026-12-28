@@ -25,6 +25,7 @@ type NodeInvite struct {
 
 // Server — узел сети (сама панель либо зарегистрировавшаяся нода).
 type Server struct {
+	SupportsRoutes   bool
 	SupportsProfiles bool
 	NodeKeyHash      string `json:"-"`
 	ID               uint   `gorm:"primaryKey"`

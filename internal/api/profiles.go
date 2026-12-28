@@ -105,6 +105,13 @@ func (s *Server) deletePair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) subscriptionURIs(r *http.Request, user models.User, label string) ([]string, error) {
+	var routes []models.VPNRoute
+	if s.db.Order("id").Find(&routes).Error != nil {
+		return nil, errNoServer
+	}
+	if len(routes) > 0 {
+		return s.routeURIs(r, user, routes)
+	}
 	var pairs []models.ProfilePair
 	if err := s.db.Where("user_id = ?", user.ID).Order("id").Find(&pairs).Error; err != nil {
 		return nil, err

@@ -88,6 +88,10 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var count int64
+	if s.db.Model(&models.VPNRoute{}).Where("entry_id = ? OR exit_id = ?", id, id).Count(&count).Error != nil || count > 0 {
+		writeErr(w, 409, "Сначала измените маршруты с этим сервером")
+		return
+	}
 	if s.db.Model(&models.ProfilePair{}).Where("entry_id = ? OR exit_id = ?", id, id).Count(&count).Error != nil || count > 0 {
 		writeErr(w, 409, "Сначала удалите пары профилей для этого узла")
 		return

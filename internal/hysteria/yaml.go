@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 
@@ -13,6 +14,7 @@ import (
 
 // outboundCfg задаёт исходящий socks5-прокси (для каскада node1→node2).
 type outboundCfg struct {
+	routes        []localRoute
 	DefaultDirect bool
 	ExitID        uint
 	Exceptions    []string
@@ -21,6 +23,9 @@ type outboundCfg struct {
 
 // buildClientYAML записывает client.yaml для подключения к node2 (каскад).
 func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
+	return writeClient(cc, m.socksAddr, m.clientYAMLPath())
+}
+func writeClient(cc NodeCascadeClient, addr, file string) error {
 	cfg := clientYAML{
 		Server: cc.ServerAddr,
 		Auth:   cc.UserName + ":" + cc.Password, // hysteria2 client: "user:pass" строка
@@ -32,7 +37,7 @@ func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
 			PinSHA256: cc.PinSHA256, SNI: cc.SNI,
 			Insecure: true,
 		},
-		Socks5: socks5ListenYAML{Listen: m.socksAddr},
+		Socks5: socks5ListenYAML{Listen: addr},
 	}
 	if cc.ObfsPassword == "" {
 		cfg.Obfs = nil
@@ -41,7 +46,7 @@ func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.clientYAMLPath(), data, 0o600)
+	return os.WriteFile(file, data, 0o600)
 }
 
 // ── client.yaml структуры ───────────────────────────────────────────────────
@@ -96,7 +101,7 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 	if err := m.db.Where("name = ?", "main").Limit(1).Find(&main).Error; err != nil {
 		return err
 	}
-	if outbound == nil {
+	if outbound == nil || outbound.Addr == "" {
 		if main.CascadeTarget != "" && main.CascadeTarget != "@direct" {
 			return fmt.Errorf("ожидается готовность выбранного Узла 2")
 		}
@@ -117,6 +122,22 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 		if outbound != nil {
 			copy := *outbound
 			copy.Exceptions = nil
+			if len(copy.routes) > 0 {
+				var routes []models.VPNRoute
+				if err := m.db.Where("entry_id = ?", main.ID).Find(&routes).Error; err != nil {
+					return err
+				}
+				valid := map[string]string{}
+				for _, v := range routes {
+					for _, u := range users {
+						if !slices.Contains(v.Excluded, u.ID) {
+							id, key := v.Login(u)
+							valid[id] = key
+						}
+					}
+				}
+				copy.filterActive(valid)
+			}
 			outbound = &copy
 		}
 		for _, p := range pairs {
@@ -265,7 +286,7 @@ func buildCfg(port int, certPath, keyPath, obfs, masqURL, statsSecret, bwUp, bwD
 		cfg.Bandwidth = &bandwidthYAML{Up: bwUp, Down: bwDown}
 	}
 
-	if out != nil {
+	if out != nil && out.Addr != "" {
 		cfg.Outbounds = []outboundYAML{{
 			Name:   "cascade",
 			Type:   "socks5",
@@ -287,5 +308,8 @@ func buildCfg(port int, certPath, keyPath, obfs, masqURL, statsSecret, bwUp, bwD
 		}
 	}
 
+	if out != nil {
+		cfg.addRoutes(out)
+	}
 	return cfg
 }

@@ -23,20 +23,11 @@ import (
 )
 
 // NodeCascadeClient — параметры для запуска hysteria2 client (каскад node1→node2).
-type NodeCascadeClient struct {
-	Exceptions    []string
-	DefaultDirect bool
-	ExitID        uint
-	ServerAddr    string // host:port узла node2
-	UserName      string
-	Password      string
-	ObfsPassword  string
-	PinSHA256     string
-	SNI           string
-}
+type NodeCascadeClient = hyconfig.CascadeClientConfig
 
 // NodeConfig — конфиг, который main передаёт ноде (без обращения к БД).
 type NodeConfig struct {
+	Routes        []hyconfig.Route
 	Transport     *hyconfig.Transport
 	Port          int
 	Users         map[string]string
@@ -72,7 +63,8 @@ type Manager struct {
 	db                   *db.DB
 	logBuf               *logbuf.Buffer
 	mu                   sync.Mutex
-	srv                  *supervisor  // server-процесс
+	srv                  *supervisor // server-процесс
+	routeClients         []*supervisor
 	clientSrv            *supervisor  // client-процесс (каскад, только на node1)
 	currentCascade       *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
 }
@@ -309,21 +301,11 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		}
 	}
 
-	// Сохраняем каскад в менеджере — Start() и ReloadConfig() будут его использовать.
-	m.mu.Lock()
-	if nc.Cascade != nil {
-		m.currentCascade = &outboundCfg{Addr: m.socksAddr, Exceptions: nc.Cascade.Exceptions, DefaultDirect: nc.Cascade.DefaultDirect, ExitID: nc.Cascade.ExitID}
-	} else {
-		m.currentCascade = nil
+	ob, clients, err := m.prepareRoutes(nc)
+	if err != nil {
+		return err
 	}
-	m.mu.Unlock()
-
-	// ── Hysteria2 сервер ─────────────────────────────────────────────────────
 	if nc.Run {
-		var ob *outboundCfg
-		if nc.Cascade != nil {
-			ob = &outboundCfg{Addr: m.socksAddr, Exceptions: nc.Cascade.Exceptions, DefaultDirect: nc.Cascade.DefaultDirect, ExitID: nc.Cascade.ExitID}
-		}
 		if err := m.buildServerYAMLFromConfig(nc.Transport, nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)
 		}
@@ -346,6 +328,16 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		}
 	}
 
+	m.mu.Lock()
+	m.currentCascade = ob
+	for _, old := range m.routeClients {
+		old.stop()
+	}
+	m.routeClients = clients
+	for _, c := range clients {
+		c.start()
+	}
+	m.mu.Unlock()
 	// ── Каскадный клиент (node1 → node2) ─────────────────────────────────────
 	// Запускается независимо от Run: клиент нужен даже когда нет юзеров.
 	if nc.Cascade != nil {

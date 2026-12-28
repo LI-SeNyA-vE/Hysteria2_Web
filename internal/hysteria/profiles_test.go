@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+	"hysteria2-web/internal/hyconfig"
 )
 
 func TestProfileACL(t *testing.T) {
@@ -37,7 +38,7 @@ func TestTwoHops(t *testing.T) {
 	}
 }
 func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
-	start := func(mode, path string) {
+	start := func(mode, path string) *os.Process {
 		cmd := exec.Command(bin, "--disable-update-check", mode, "-c", path)
 		cmd.Stdout = os.Stderr
 		cmd.Stderr = os.Stderr
@@ -45,6 +46,7 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		return cmd.Process
 	}
 	tcp := func() string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -92,13 +94,35 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 		return m.socksAddr
 	}
 	exit, pin, stats := server(map[string]string{"relay": "demo"}, nil)
-	relay := client(exit, pin, "relay")
-	entry, entryPin, _ := server(map[string]string{"vpnroute_f1rst": "demo", "vpnroute_s3cond": "demo"}, &outboundCfg{Addr: relay, DefaultDirect: defaultDirect, Exceptions: []string{map[bool]string{true: "vpnroute_s3cond", false: "vpnroute_f1rst"}[defaultDirect]}})
-	direct, cascade := client(entry, entryPin, "vpnroute_f1rst"), client(entry, entryPin, "vpnroute_s3cond")
+	secondExit, secondPin, secondStats := server(map[string]string{"relay": "demo"}, nil)
+	manager := New(t.TempDir(), 0, nil)
+	config := NodeConfig{Routes: []hyconfig.Route{
+		{ID: 1, Users: map[string]string{"vpnpath_1_1": "demo"}},
+		{ID: 2, Users: map[string]string{"vpnpath_2_1": "demo"}, Client: &NodeCascadeClient{ServerAddr: exit, ExitID: 2, UserName: "relay", Password: "demo", PinSHA256: pin}},
+		{ID: 3, Users: map[string]string{"vpnpath_3_1": "demo"}, Client: &NodeCascadeClient{ServerAddr: secondExit, ExitID: 3, UserName: "relay", Password: "demo", PinSHA256: secondPin}},
+	}}
+	if !defaultDirect {
+		manager.socksAddr = tcp()
+		config.Cascade = config.Routes[1].Client
+		if err := manager.buildClientYAML(*config.Cascade); err != nil {
+			t.Fatal(err)
+		}
+		start("client", manager.clientYAMLPath())
+	}
+	out, clients, err := manager.prepareRoutes(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last *os.Process
+	for _, c := range clients {
+		last = start("client", c.args[2])
+	}
+	entry, entryPin, _ := server(map[string]string{"ordinary": "demo"}, out)
+	direct, cascade, alternate := client(entry, entryPin, "vpnpath_1_1"), client(entry, entryPin, "vpnpath_2_1"), client(entry, entryPin, "vpnpath_3_1")
 	payload := strings.Repeat("x", 512*1024)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, payload) }))
 	defer origin.Close()
-	for _, proxy := range []string{direct, cascade} {
+	for _, proxy := range []string{direct, cascade, alternate} {
 		u, _ := url.Parse("socks5://" + proxy)
 		c := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}, Timeout: 2 * time.Second}
 		var err error
@@ -119,10 +143,28 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := stats.ReadTraffic("demo")["relay"]
-		t.Logf("cascade=%t relay bytes=%d", proxy == cascade, v.TX+v.RX)
-		if (v.TX+v.RX >= int64(len(payload))) != (proxy == cascade) {
-			t.Fatal("wrong exit")
+		for port, counter := range map[string]*Manager{cascade: stats, alternate: secondStats} {
+			v := counter.ReadTraffic("demo")["relay"]
+			t.Logf("via %s exit %s bytes=%d", proxy, port, v.TX+v.RX)
+			if (v.TX+v.RX >= int64(len(payload))) != (proxy == port) {
+				t.Fatal("wrong exit")
+			}
+		}
+	}
+
+	// Disconnect the last relay. Traffic must not fall through to a different exit.
+	if err := last.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for _, proxy := range []string{alternate, direct, cascade} {
+		u, _ := url.Parse("socks5://" + proxy)
+		c := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}, Timeout: 2 * time.Second}
+		resp, err := c.Get(origin.URL)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if (err == nil) == (proxy == alternate) {
+			t.Fatal("relay failure affected another path or traffic escaped")
 		}
 	}
 }

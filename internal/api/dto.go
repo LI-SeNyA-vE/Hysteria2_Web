@@ -11,6 +11,7 @@ const GiB = 1 << 30
 
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
+	SupportsRoutes   bool    `json:"supportsRoutes"`
 	SupportsProfiles bool    `json:"supportsProfiles"`
 	CascadeTarget    string  `json:"cascadeTarget"`
 	ExitReady        bool    `json:"exitReady"`
@@ -35,6 +36,7 @@ func toServerDTO(s models.Server) serverDTO {
 		lastSeen = &t
 	}
 	return serverDTO{
+		SupportsRoutes:   s.CanRoute(),
 		SupportsProfiles: (s.Role == models.RoleMainNode1 || s.SupportsProfiles) && models.SupportsACL(s.Hy2Version),
 		CascadeTarget:    s.CascadeTarget,
 		ExitReady:        s.Role == models.RoleNode2 && s.CertSHA256 != "" && s.PublicIP != "",

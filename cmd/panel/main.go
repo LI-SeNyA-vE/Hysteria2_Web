@@ -140,6 +140,7 @@ func main() {
 					return
 				}
 				nc := hysteria.NodeConfig{
+					Routes:        desired.ServerConfig.Routes,
 					Port:          desired.ServerConfig.Port,
 					Transport:     desired.ServerConfig.Transport,
 					Users:         desired.ServerConfig.Users,
@@ -150,19 +151,7 @@ func main() {
 					BandwidthDown: desired.ServerConfig.BandwidthDown,
 					Run:           desired.Run,
 				}
-				if desired.CascadeClient != nil {
-					nc.Cascade = &hysteria.NodeCascadeClient{
-						Exceptions:    desired.CascadeClient.Exceptions,
-						DefaultDirect: desired.CascadeClient.DefaultDirect,
-						ExitID:        desired.CascadeClient.ExitID,
-						ServerAddr:    desired.CascadeClient.ServerAddr,
-						UserName:      desired.CascadeClient.UserName,
-						Password:      desired.CascadeClient.Password,
-						ObfsPassword:  desired.CascadeClient.ObfsPassword,
-						PinSHA256:     desired.CascadeClient.PinSHA256,
-						SNI:           desired.CascadeClient.SNI,
-					}
-				}
+				nc.Cascade = desired.CascadeClient
 				if err := mgr.ApplyNodeConfig(ctx, nc); err != nil {
 					log.Printf("main_node1: применение каскадного конфига: %v", err)
 					return
@@ -214,6 +203,9 @@ func main() {
 		_ = mgr.Stop()
 	}
 
+	if mgr != nil {
+		mgr.ShutdownClients()
+	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if publicHTTPS != nil {

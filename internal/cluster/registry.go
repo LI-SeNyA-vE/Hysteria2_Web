@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 	err := r.db.Where("name = ?", req.Name).First(&s).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		s = models.Server{
+			SupportsRoutes:   req.SupportsRoutes,
 			NodeKeyHash:      req.KeyHash,
 			SupportsProfiles: req.SupportsProfiles,
 			Name:             req.Name,
@@ -76,6 +78,7 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 		}
 		updates := map[string]any{
 			"role":              req.Role,
+			"supports_routes":   req.SupportsRoutes,
 			"supports_profiles": req.SupportsProfiles,
 			"public_ip":         req.PublicIP,
 			"hy2_port":          req.Hy2Port,
@@ -101,6 +104,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	updates := map[string]any{
 		"last_seen_at":      &now,
 		"hy2_running":       req.Running,
+		"supports_routes":   req.SupportsRoutes,
 		"supports_profiles": req.SupportsProfiles,
 	}
 	if req.CertSHA256 != "" && req.CertSHA256 != s.CertSHA256 {
@@ -160,6 +164,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 	users := make(map[string]string)
 	runNode := true
 	var cascadeClient *CascadeClientConfig
+	var routes []hyconfig.Route
 
 	switch role {
 	case models.RoleNode2:
@@ -209,7 +214,35 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 			}
 		}
 		// Не запускаем hysteria без юзеров — он отказывается стартовать с пустым userpass
-		if len(users) == 0 {
+		if srvRecord.CanRoute() {
+			var all []models.VPNRoute
+			if err := r.db.Where("entry_id = ?", srvRecord.ID).Order("id").Find(&all).Error; err != nil {
+				log.Printf("routes: %v", err)
+			}
+			for _, v := range all {
+				route := hyconfig.Route{ID: v.ID, Users: make(map[string]string)}
+				if v.ExitID != 0 {
+					var exit models.Server
+					if r.db.Where("role = ?", models.RoleNode2).First(&exit, v.ExitID).Error != nil {
+						continue
+					}
+					route.Client = r.buildCascadeClientForNode1(exit.Name, cascadeUser, cascadePass)
+					if route.Client == nil || route.Client.ExitID != v.ExitID {
+						continue
+					}
+				}
+				for _, u := range activeUsers {
+					if !slices.Contains(v.Excluded, u.ID) {
+						id, key := v.Login(u)
+						route.Users[id] = key
+					}
+				}
+				if len(route.Users) > 0 {
+					routes = append(routes, route)
+				}
+			}
+		}
+		if len(users) == 0 && len(routes) == 0 {
 			runNode = false
 		}
 
@@ -230,7 +263,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		}
 	}
 
-	serverCfg := NodeServerConfig{
+	serverCfg := NodeServerConfig{Routes: routes,
 		Port:          config.Port,
 		ObfsPassword:  config.ObfsPassword,
 		MasqueradeURL: config.MasqueradeURL,
