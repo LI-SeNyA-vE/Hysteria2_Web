@@ -3,7 +3,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal, LayoutList } from 'lucide-react'
 import { getServers, getServerLogs, pushNodeUpdate, updateServerName } from '@/api/servers'
 import { getPanelLogs } from '@/api/logs'
-import { getSettings } from '@/api/settings'
+import { issueNodeInvite } from '@/api/settings'
 import { Input } from '@/components/ui/input'
 import { HYSTERIA_SECTIONS, ServerHysteriaSettings, type HysteriaSection } from '@/components/ServerHysteriaSettings'
 import { LogLine } from '@/components/LogLine'
@@ -306,29 +306,34 @@ function ConnectNodeBlock({
   onToggle: () => void
   servers: ServerType[]
 }) {
-  const { data: settings } = useQuery({
-    queryKey: ['settings'],
-    queryFn: getSettings,
-    enabled: open,
-  })
-
+  const invite = useMutation({ mutationFn: issueNodeInvite, gcTime: 0 })
+  const [installed, setInstalled] = useState(false)
   const [selectedRole, setSelectedRole] = useState<'node2' | 'node1'>('node2')
   const [cascadeTarget, setCascadeTarget] = useState('@direct')
   const [panelUrl, setPanelUrl] = useState(() =>
     isRemotePanelUrl(window.location.origin) ? window.location.origin : '',
   )
-  const nodeToken = settings?.nodeToken ?? ''
+  const nodeToken = open && invite.variables?.role === selectedRole && invite.variables.installed === installed
+    ? invite.data?.token : undefined
+  const origin = isRemotePanelUrl(panelUrl) ? new URL(panelUrl.trim()).origin : ''
   const node2Servers = servers.filter(s => s.role === 'node2')
 
   const INSTALL_URL = 'https://github.com/LI-SeNyA-vE/Hysteria2_Web/releases/latest/download/install.sh'
   const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
   const envParts = [
     `PANEL_ROLE=${selectedRole}`,
-    `PANEL_MAIN_URL=${quote(panelUrl.trim())}`,
-    nodeToken ? `PANEL_NODE_TOKEN=${quote(nodeToken)}` : 'PANEL_NODE_TOKEN=<загрузка...>',
+    `PANEL_MAIN_URL=${quote(origin)}`,
+    'PANEL_NODE_TOKEN="$key"',
     selectedRole === 'node1' && cascadeTarget ? `PANEL_CASCADE_TARGET=${quote(cascadeTarget)}` : null,
   ].filter(Boolean).join(' ')
-  const installCmd = `curl -fsSL ${INSTALL_URL} | sudo env ${envParts} bash`
+  const script = [
+    'set -eo pipefail',
+    'if [[ -e /opt/hysteria2-panel/panel.yaml || -e /opt/hysteria2-panel/panel || -e /etc/systemd/system/hysteria2-panel.service ]]; then echo "Панель уже установлена" >&2; exit 1; fi',
+    `key=$(curl -fsS -X POST -H ${quote('X-Node-Invite: ' + nodeToken)} ${quote(origin + '/api/node/exchange')})`,
+    '[[ "$key" == node_* ]]',
+    `curl -fsSL --proto =https ${INSTALL_URL} | env ${envParts} bash`,
+  ].join('; ')
+  const installCmd = `sudo bash -c ${quote(script)}`
 
   return (
     <div className="rounded-2xl overflow-hidden" style={{
@@ -337,7 +342,7 @@ function ConnectNodeBlock({
     }}>
       {/* Заголовок */}
       <button
-        onClick={onToggle}
+        onClick={() => { invite.reset(); onToggle() }}
         className="w-full flex items-center justify-between px-6 py-4 text-left hover:bg-white/[0.02] transition-colors"
       >
         <span className="text-[14px] font-medium text-sub">+ Подключить новый сервер</span>
@@ -358,7 +363,7 @@ function ConnectNodeBlock({
                 {(['node2', 'node1'] as const).map(role => (
                   <button
                     key={role}
-                    onClick={() => { setSelectedRole(role); setCascadeTarget('@direct') }}
+                    onClick={() => { invite.reset(); setSelectedRole(role); setCascadeTarget('@direct') }}
                     className="px-4 py-1.5 rounded-lg text-[13px] font-medium transition-colors"
                     style={selectedRole === role ? {
                       background: 'rgba(255,255,255,0.12)',
@@ -376,8 +381,11 @@ function ConnectNodeBlock({
               </div>
             </div>
 
-            {/* Cascade target (только для node1) */}
-            {selectedRole === 'node1' && (
+            <label className="flex items-center gap-2 text-sm text-sub">
+              <input type="checkbox" checked={installed} onChange={e => { invite.reset(); setInstalled(e.target.checked) }} />
+              Нода уже установлена
+            </label>
+            {!installed && selectedRole === 'node1' && (
               <div>
                 <label className="text-[12px] text-dim mb-2 block" htmlFor="new-node-cascade">Маршрут Node 1</label>
                 <select
@@ -403,31 +411,30 @@ function ConnectNodeBlock({
                 id="new-node-panel-url"
                 type="url"
                 value={panelUrl}
-                onChange={e => setPanelUrl(e.target.value)}
+                onChange={e => { invite.reset(); setPanelUrl(e.target.value) }}
                 placeholder="https://panel.example.com"
                 className="w-full rounded-xl px-4 py-2.5 text-[13px] text-sub outline-none bg-white/[0.04]"
               />
               {!isRemotePanelUrl(panelUrl) && (
-                <p className="mt-2 text-[12px] text-dim">Укажи адрес панели в сети, доступной новой ноде. Localhost и локальный SSH-туннель здесь не подходят.</p>
+                <p className="mt-2 text-[12px] text-dim">Укажи HTTPS-адрес Main без пути. Localhost и локальный SSH-туннель здесь не подходят.</p>
               )}
             </div>
 
-            {/* Готовая команда */}
-            <div>
-              <p className="text-[12px] text-dim mb-2">
-                Выполните на новом сервере:
-              </p>
-              {isRemotePanelUrl(panelUrl) && nodeToken ? (
-                <CopyField value={installCmd} />
-              ) : (
-                <p className="text-[12px] text-dim">Команда появится, когда будет указан адрес и загружен токен ноды.</p>
-              )}
+            <div className="space-y-3">
+              <Button size="sm" disabled={!origin || invite.isPending} loading={invite.isPending}
+                onClick={() => invite.mutate({ role: selectedRole, installed })}>
+                {installed ? 'Получить ключ' : 'Создать одноразовую команду'}
+              </Button>
+              {invite.error && <p role="alert" className="text-sm text-danger">{invite.error.message}</p>}
+              {nodeToken && origin && <>
+                <p className="text-[13px] text-sub">
+                  {installed
+                    ? 'В течение 15 минут замени main.token в /opt/hysteria2-panel/panel.yaml на этот ключ. Проверь main.url и перезапусти hysteria2-panel. Ключ закрепится за первой зарегистрированной нодой.'
+                    : 'Выполни команду в течение 15 минут на новом сервере. После обмена приглашения понадобится новая команда для повторной попытки.'}
+                </p>
+                <CopyField value={installed ? nodeToken : installCmd} />
+              </>}
             </div>
-
-            <p className="text-[12px] text-dim" style={{ opacity: 0.55 }}>
-              Если порт занят, установщик предложит свободный. Нажмите Enter для выбора или введите свой порт.
-              Сервер появится в списке через ~30 секунд.
-            </p>
           </div>
         </div>
       )}
@@ -439,7 +446,7 @@ function isRemotePanelUrl(value: string) {
   try {
     const url = new URL(value.trim())
     const host = url.hostname.replace(/\.$/, '')
-    return ['http:', 'https:'].includes(url.protocol)
+    return url.protocol === 'https:' && url.pathname === '/'
       && !url.username && !url.password && !url.search && !url.hash
       && host !== 'localhost' && !host.endsWith('.localhost')
       && !host.startsWith('127.') && host !== '[::1]' && host !== '0.0.0.0' && host !== '[::]'

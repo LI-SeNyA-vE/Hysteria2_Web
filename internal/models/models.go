@@ -15,8 +15,17 @@ const (
 	RoleMainNode1 = "main_node1"
 )
 
+// NodeInvite holds only a digest until the first registration.
+type NodeInvite struct {
+	Digest    string `gorm:"primaryKey"`
+	Role      string
+	Ready     bool
+	ExpiresAt time.Time
+}
+
 // Server — узел сети (сама панель либо зарегистрировавшаяся нода).
 type Server struct {
+	NodeKeyHash  string `json:"-"`
 	ID           uint   `gorm:"primaryKey"`
 	Role         string `gorm:"index"`
 	Name         string `gorm:"uniqueIndex"`

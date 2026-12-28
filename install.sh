@@ -48,6 +48,9 @@ done
 [[ -r /etc/ssl/certs/ca-certificates.crt || -r /etc/pki/tls/certs/ca-bundle.crt || -r /etc/ssl/cert.pem ]] || error "Установите ca-certificates"
 
 ROLE="${PANEL_ROLE:-main_node1}"
+if [[ "$ROLE" == node1 || "$ROLE" == node2 || -n "${PANEL_NODE_TOKEN:-}" ]]; then
+    [[ ! -e "$CONFIG_FILE" && ! -e "$BINARY" && ! -e "$SERVICE_FILE" ]] || error "Панель уже установлена. Для привязки измените main.token в $CONFIG_FILE"
+fi
 DATA_DIR="${PANEL_DATA_DIR:-/var/lib/hysteria2-panel}"
 ASSET_NAME="panel-linux-$GOARCH"
 VERSION="${PANEL_VERSION:-latest}"

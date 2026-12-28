@@ -93,7 +93,10 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Post("/api/hysteria/reload-config", s.handleHysteriaReload)
 		r.Post("/api/hysteria/cert/regenerate", s.handleHysteriaCertRegen)
 
-		r.Get("/api/settings", s.handleGetSettings)
+		if !public {
+			r.Get("/api/settings", s.handleGetSettings)
+		}
+		r.Post("/api/servers/invites", s.handleNodeInvite)
 
 		r.Get("/api/update/check", s.handleCheckUpdate)
 		r.Post("/api/update/apply", s.handleApplyUpdate)
@@ -102,14 +105,12 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Get("/api/logs", s.handleGetLogs)
 	})
 
-	// Registration and heartbeat stay on the internal listener.
-	if !public {
-		r.Group(func(r chi.Router) {
-			r.Use(nodeTokenMiddleware(s.auth))
-			r.Post("/api/node/register", s.handleNodeRegister)
-			r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
-		})
-	}
+	r.Post("/api/node/exchange", s.handleNodeExchange)
+	r.Group(func(r chi.Router) {
+		r.Use(nodeTokenMiddleware(s.auth, public))
+		r.Post("/api/node/register", s.handleNodeRegister)
+		r.Post("/api/node/heartbeat", s.handleNodeHeartbeat)
+	})
 
 	if s.db != nil {
 		r.Get("/sub/{token}", s.handleGetSub)

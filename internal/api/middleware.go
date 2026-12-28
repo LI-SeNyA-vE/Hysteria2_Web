@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -37,8 +38,17 @@ func jwtMiddleware(a *auth.Auth) func(http.Handler) http.Handler {
 	}
 }
 
-// nodeTokenMiddleware проверяет заголовок X-Node-Token.
-func nodeTokenMiddleware(a *auth.Auth) func(http.Handler) http.Handler {
+type legacyNodeKey struct{}
+
+// Individual keys are checked against the requested node by Registry.
+// Only the internal listener may authenticate a legacy shared key.
+func requestNodeHash(r *http.Request) string {
+	if r.Context().Value(legacyNodeKey{}) == true {
+		return ""
+	}
+	return nodeDigest(r.Header.Get("X-Node-Token"))
+}
+func nodeTokenMiddleware(a *auth.Auth, public bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := r.Header.Get("X-Node-Token")
@@ -46,12 +56,20 @@ func nodeTokenMiddleware(a *auth.Auth) func(http.Handler) http.Handler {
 				writeErr(w, http.StatusUnauthorized, "отсутствует X-Node-Token")
 				return
 			}
+			if strings.HasPrefix(token, "node_") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if public {
+				writeErr(w, 403, "Нужен индивидуальный ключ ноды")
+				return
+			}
 			expected, err := a.NodeToken()
 			if err != nil || token != expected {
 				writeErr(w, http.StatusForbidden, "неверный токен ноды")
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), legacyNodeKey{}, true)))
 		})
 	}
 }

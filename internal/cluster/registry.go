@@ -6,16 +6,21 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"strconv"
 	"sync"
 	"time"
 
+	"gorm.io/gorm"
+
 	"hysteria2-web/internal/db"
 	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
+
+var ErrNodeKey = errors.New("invalid node key")
 
 const maxNodeLogLines = 500
 
@@ -39,8 +44,9 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 	now := time.Now()
 	var s models.Server
 	err := r.db.Where("name = ?", req.Name).First(&s).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		s = models.Server{
+			NodeKeyHash:   req.KeyHash,
 			Name:          req.Name,
 			Role:          req.Role,
 			PublicIP:      req.PublicIP,
@@ -50,10 +56,23 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 			CascadeTarget: req.CascadeTarget,
 			LastSeenAt:    &now,
 		}
-		if err := r.db.Create(&s).Error; err != nil {
+		if err := r.db.Transaction(func(tx *gorm.DB) error {
+			if req.KeyHash != "" {
+				used := tx.Where("digest = ? AND role = ? AND ready = ? AND expires_at > ?", req.KeyHash, req.Role, true, now).Delete(&models.NodeInvite{})
+				if used.Error != nil || used.RowsAffected != 1 {
+					return ErrNodeKey
+				}
+			}
+			return tx.Create(&s).Error
+		}); err != nil {
 			return DesiredNodeConfig{}, err
 		}
+	} else if err != nil {
+		return DesiredNodeConfig{}, err
 	} else {
+		if s.NodeKeyHash != req.KeyHash || (req.KeyHash != "" && s.Role != req.Role) {
+			return DesiredNodeConfig{}, ErrNodeKey
+		}
 		updates := map[string]any{
 			"role":         req.Role,
 			"public_ip":    req.PublicIP,
@@ -75,8 +94,8 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	now := time.Now()
 	var s models.Server
-	if err := r.db.Where("name = ?", req.Name).First(&s).Error; err != nil {
-		return DesiredNodeConfig{}, err
+	if err := r.db.Where("name = ?", req.Name).First(&s).Error; err != nil || s.NodeKeyHash != req.KeyHash {
+		return DesiredNodeConfig{}, ErrNodeKey
 	}
 
 	updates := map[string]any{

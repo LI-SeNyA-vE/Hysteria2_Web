@@ -6,6 +6,7 @@ import "hysteria2-web/internal/hyconfig"
 
 // RegisterRequest — нода регистрируется на main при старте.
 type RegisterRequest struct {
+	KeyHash    string `json:"-"`
 	Role       string `json:"role"`
 	Name       string `json:"name"`
 	PublicIP   string `json:"publicIp"`
@@ -25,6 +26,7 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	KeyHash           string               `json:"-"`
 	SupportsPortCheck bool                 `json:"supportsPortCheck,omitempty"`
 	PortResult        *PortProbe           `json:"portResult,omitempty"`
 	Name              string               `json:"name"`

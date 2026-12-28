@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"hysteria2-web/internal/cluster"
@@ -22,7 +23,12 @@ func (s *Server) handleNodeRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "проверьте имя, роль ноды и UDP-порт")
 		return
 	}
+	req.KeyHash = requestNodeHash(r)
 	desired, err := s.registry.Register(req)
+	if errors.Is(err, cluster.ErrNodeKey) {
+		writeErr(w, 403, "Неверный ключ или имя ноды")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -44,7 +50,12 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверное имя ноды")
 		return
 	}
+	req.KeyHash = requestNodeHash(r)
 	desired, err := s.registry.Heartbeat(req)
+	if errors.Is(err, cluster.ErrNodeKey) {
+		writeErr(w, 403, "Неверный ключ или имя ноды")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
