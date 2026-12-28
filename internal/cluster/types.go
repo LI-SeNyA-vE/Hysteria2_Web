@@ -6,13 +6,14 @@ import "hysteria2-web/internal/hyconfig"
 
 // RegisterRequest — нода регистрируется на main при старте.
 type RegisterRequest struct {
-	KeyHash    string `json:"-"`
-	Role       string `json:"role"`
-	Name       string `json:"name"`
-	PublicIP   string `json:"publicIp"`
-	Hy2Port    int    `json:"hy2Port"`
-	Hy2Version string `json:"hy2Version"`
-	CertSHA256 string `json:"certSha256"`
+	SupportsProfiles bool   `json:"supportsProfiles,omitempty"`
+	KeyHash          string `json:"-"`
+	Role             string `json:"role"`
+	Name             string `json:"name"`
+	PublicIP         string `json:"publicIp"`
+	Hy2Port          int    `json:"hy2Port"`
+	Hy2Version       string `json:"hy2Version"`
+	CertSHA256       string `json:"certSha256"`
 	// CascadeTarget — имя node2, через которую этот node1 выходит в интернет.
 	// Пусто = первая доступная node2, @direct = прямой выход.
 	CascadeTarget string `json:"cascadeTarget,omitempty"`
@@ -26,6 +27,7 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	SupportsProfiles  bool                 `json:"supportsProfiles,omitempty"`
 	KeyHash           string               `json:"-"`
 	SupportsPortCheck bool                 `json:"supportsPortCheck,omitempty"`
 	PortResult        *PortProbe           `json:"portResult,omitempty"`
@@ -53,12 +55,15 @@ type NodeServerConfig struct {
 
 // CascadeClientConfig — параметры для client.yaml на node1 (каскад на node2).
 type CascadeClientConfig struct {
-	ServerAddr   string `json:"serverAddr"`
-	UserName     string `json:"userName"`
-	Password     string `json:"password"`
-	ObfsPassword string `json:"obfsPassword"`
-	PinSHA256    string `json:"pinSha256"`
-	SNI          string `json:"sni,omitempty"`
+	Exceptions    []string `json:"exceptions,omitempty"`
+	DefaultDirect bool     `json:"defaultDirect,omitempty"`
+	ExitID        uint     `json:"exitId,omitempty"`
+	ServerAddr    string   `json:"serverAddr"`
+	UserName      string   `json:"userName"`
+	Password      string   `json:"password"`
+	ObfsPassword  string   `json:"obfsPassword"`
+	PinSHA256     string   `json:"pinSha256"`
+	SNI           string   `json:"sni,omitempty"`
 }
 
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.

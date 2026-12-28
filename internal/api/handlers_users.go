@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"gorm.io/gorm"
 
 	"hysteria2-web/internal/models"
 )
@@ -116,7 +117,12 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверный id")
 		return
 	}
-	if err := s.db.Delete(&models.User{}, id).Error; err != nil {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", id).Delete(&models.ProfilePair{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.User{}, id).Error
+	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "ошибка удаления")
 		return
 	}

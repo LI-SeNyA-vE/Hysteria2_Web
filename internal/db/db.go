@@ -46,6 +46,7 @@ func Open(dsn, dataDir string) (*DB, error) {
 	}
 	if err := g.AutoMigrate(
 		&models.Server{},
+		&models.ProfilePair{},
 		&models.NodeInvite{},
 		&models.User{},
 		&models.Subscription{},

@@ -16,6 +16,8 @@ import (
 	subutil "hysteria2-web/internal/sub"
 )
 
+var errNoServer = errors.New("нет доступных входных серверов подписки")
+
 func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
 	var subs []models.Subscription
 	if err := s.db.Order("id").Find(&subs).Error; err != nil {
@@ -107,12 +109,7 @@ func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if user.ServerID == 0 {
-		writeErr(w, http.StatusUnprocessableEntity, "пользователь не привязан к серверу")
-		return
-	}
-
-	uri, err := s.userConnection(r, user, sub.Name)
+	uris, err := s.subscriptionURIs(r, user, sub.Name)
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -135,7 +132,7 @@ func (s *Server) handleGetSub(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	s.db.Model(&sub).Update("last_accessed_at", &now)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(subutil.EncodeBase64([]string{uri})))
+	_, _ = w.Write([]byte(subutil.EncodeBase64(uris)))
 }
 
 // userConnection builds a profile using the server assigned to the user.

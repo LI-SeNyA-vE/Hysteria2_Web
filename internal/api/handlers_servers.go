@@ -87,6 +87,11 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверный id")
 		return
 	}
+	var count int64
+	if s.db.Model(&models.ProfilePair{}).Where("entry_id = ? OR exit_id = ?", id, id).Count(&count).Error != nil || count > 0 {
+		writeErr(w, 409, "Сначала удалите пары профилей для этого узла")
+		return
+	}
 	if err := s.db.Delete(&models.Server{}, id).Error; err != nil {
 		writeErr(w, http.StatusInternalServerError, "ошибка удаления")
 		return
@@ -146,6 +151,25 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := *req.Target
+	if target != "@direct" {
+		var pair models.ProfilePair
+		found := s.db.Where("entry_id = ?", id).Limit(1).Find(&pair)
+		if found.Error != nil {
+			writeErr(w, 500, "Ошибка чтения профилей")
+			return
+		}
+		if found.RowsAffected > 0 {
+			var exit models.Server
+			q := s.db.Where("role = ?", "node2")
+			if target != "" {
+				q = q.Where("name = ?", target)
+			}
+			if q.First(&exit).Error != nil || exit.ID != pair.ExitID {
+				writeErr(w, 409, "Сначала измените выход у пар профилей этого входа")
+				return
+			}
+		}
+	}
 	if target != "" && target != "@direct" {
 		var exit models.Server
 		if s.db.Where("role = ? AND name = ?", models.RoleNode2, target).First(&exit).Error != nil || exit.PublicIP == "" || exit.CertSHA256 == "" {

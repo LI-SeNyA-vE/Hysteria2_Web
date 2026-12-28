@@ -152,12 +152,15 @@ func main() {
 				}
 				if desired.CascadeClient != nil {
 					nc.Cascade = &hysteria.NodeCascadeClient{
-						ServerAddr:   desired.CascadeClient.ServerAddr,
-						UserName:     desired.CascadeClient.UserName,
-						Password:     desired.CascadeClient.Password,
-						ObfsPassword: desired.CascadeClient.ObfsPassword,
-						PinSHA256:    desired.CascadeClient.PinSHA256,
-						SNI:          desired.CascadeClient.SNI,
+						Exceptions:    desired.CascadeClient.Exceptions,
+						DefaultDirect: desired.CascadeClient.DefaultDirect,
+						ExitID:        desired.CascadeClient.ExitID,
+						ServerAddr:    desired.CascadeClient.ServerAddr,
+						UserName:      desired.CascadeClient.UserName,
+						Password:      desired.CascadeClient.Password,
+						ObfsPassword:  desired.CascadeClient.ObfsPassword,
+						PinSHA256:     desired.CascadeClient.PinSHA256,
+						SNI:           desired.CascadeClient.SNI,
 					}
 				}
 				if err := mgr.ApplyNodeConfig(ctx, nc); err != nil {

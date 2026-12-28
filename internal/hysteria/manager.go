@@ -24,12 +24,15 @@ import (
 
 // NodeCascadeClient — параметры для запуска hysteria2 client (каскад node1→node2).
 type NodeCascadeClient struct {
-	ServerAddr   string // host:port узла node2
-	UserName     string
-	Password     string
-	ObfsPassword string
-	PinSHA256    string
-	SNI          string
+	Exceptions    []string
+	DefaultDirect bool
+	ExitID        uint
+	ServerAddr    string // host:port узла node2
+	UserName      string
+	Password      string
+	ObfsPassword  string
+	PinSHA256     string
+	SNI           string
 }
 
 // NodeConfig — конфиг, который main передаёт ноде (без обращения к БД).
@@ -309,7 +312,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	// Сохраняем каскад в менеджере — Start() и ReloadConfig() будут его использовать.
 	m.mu.Lock()
 	if nc.Cascade != nil {
-		m.currentCascade = &outboundCfg{Addr: m.socksAddr}
+		m.currentCascade = &outboundCfg{Addr: m.socksAddr, Exceptions: nc.Cascade.Exceptions, DefaultDirect: nc.Cascade.DefaultDirect, ExitID: nc.Cascade.ExitID}
 	} else {
 		m.currentCascade = nil
 	}
@@ -319,7 +322,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	if nc.Run {
 		var ob *outboundCfg
 		if nc.Cascade != nil {
-			ob = &outboundCfg{Addr: m.socksAddr}
+			ob = &outboundCfg{Addr: m.socksAddr, Exceptions: nc.Cascade.Exceptions, DefaultDirect: nc.Cascade.DefaultDirect, ExitID: nc.Cascade.ExitID}
 		}
 		if err := m.buildServerYAMLFromConfig(nc.Transport, nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)

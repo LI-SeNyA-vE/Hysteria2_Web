@@ -33,37 +33,38 @@ func (m *Manager) pollOnce() {
 		return
 	}
 
+	for name, v := range m.ReadTraffic(secret) {
+		if err := m.db.AddUsage(name, v.TX+v.RX); err != nil {
+			log.Printf("stats: %v", err)
+		}
+	}
+}
+
+type Traffic struct {
+	TX int64 `json:"tx"`
+	RX int64 `json:"rx"`
+}
+
+func (m *Manager) ReadTraffic(secret string) map[string]Traffic {
+	if secret == "" {
+		return nil
+	}
 	req, err := http.NewRequest(http.MethodGet, "http://"+m.statsAddr+"/traffic?clear=1", nil)
 	if err != nil {
-		return
+		return nil
 	}
 	// Hysteria2 Traffic Stats API: Authorization без "Bearer"
 	req.Header.Set("Authorization", secret)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
 	if err != nil {
-		return
+		return nil
 	}
 	defer resp.Body.Close()
 
-	var traffic map[string]struct {
-		TX int64 `json:"tx"`
-		RX int64 `json:"rx"`
+	var traffic map[string]Traffic
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&traffic) != nil {
+		return nil
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&traffic); err != nil {
-		return
-	}
-
-	for name, usage := range traffic {
-		delta := usage.TX + usage.RX
-		if delta <= 0 {
-			continue
-		}
-		if err := m.db.Exec(
-			"UPDATE users SET traffic_used_bytes = traffic_used_bytes + ? WHERE name = ?",
-			delta, name,
-		).Error; err != nil {
-			log.Printf("stats: обновление трафика %q: %v", name, err)
-		}
-	}
+	return traffic
 }

@@ -22,6 +22,7 @@ import (
 type NodeAgent struct {
 	cfg            *config.Config
 	mgr            *hysteria.Manager
+	statsSecret    string
 	lastVersion    int64
 	lastCertSHA256 string
 	lastPort       int
@@ -64,7 +65,7 @@ func (a *NodeAgent) Run(ctx context.Context) {
 func (a *NodeAgent) register(ctx context.Context) error {
 	// Имя ноды: hostname если доступен, иначе роль (для Docker/dev)
 	name := nodeName(a.cfg)
-	req := RegisterRequest{
+	req := RegisterRequest{SupportsProfiles: true,
 		Role:          a.cfg.Role,
 		Name:          name,
 		PublicIP:      a.cfg.PublicIP,
@@ -81,15 +82,20 @@ func (a *NodeAgent) register(ctx context.Context) error {
 }
 
 func (a *NodeAgent) heartbeat(ctx context.Context) error {
-	req := HeartbeatRequest{SupportsPortCheck: true,
+	req := HeartbeatRequest{SupportsProfiles: true, SupportsPortCheck: true,
 		Name:         nodeName(a.cfg),
 		Running:      a.mgr.IsRunning(),
 		CertSHA256:   a.mgr.CertSHA256(),
-		Usage:        map[string]UsageStat{}, // трафик на ноде — TODO: pollOnce без DB
+		Usage:        map[string]UsageStat{},
 		Logs:         a.mgr.LogBuf().Lines(),
 		PanelVersion: version.Version,
 		Hy2Version:   a.mgr.InstalledVersion(),
 		Hy2Port:      a.lastPort,
+	}
+	if a.cfg.Role == "node1" && req.Running {
+		for name, v := range a.mgr.ReadTraffic(a.statsSecret) {
+			req.Usage[name] = UsageStat(v)
+		}
 	}
 	desired, err := a.post(ctx, "/api/node/heartbeat", req)
 	if err != nil {
@@ -143,18 +149,22 @@ func (a *NodeAgent) applyIfChanged(ctx context.Context, desired DesiredNodeConfi
 	}
 	if desired.CascadeClient != nil {
 		nc.Cascade = &hysteria.NodeCascadeClient{
-			ServerAddr:   desired.CascadeClient.ServerAddr,
-			UserName:     desired.CascadeClient.UserName,
-			Password:     desired.CascadeClient.Password,
-			ObfsPassword: desired.CascadeClient.ObfsPassword,
-			PinSHA256:    desired.CascadeClient.PinSHA256,
-			SNI:          desired.CascadeClient.SNI,
+			Exceptions:    desired.CascadeClient.Exceptions,
+			DefaultDirect: desired.CascadeClient.DefaultDirect,
+			ExitID:        desired.CascadeClient.ExitID,
+			ServerAddr:    desired.CascadeClient.ServerAddr,
+			UserName:      desired.CascadeClient.UserName,
+			Password:      desired.CascadeClient.Password,
+			ObfsPassword:  desired.CascadeClient.ObfsPassword,
+			PinSHA256:     desired.CascadeClient.PinSHA256,
+			SNI:           desired.CascadeClient.SNI,
 		}
 	}
 	if err := a.mgr.ApplyNodeConfig(ctx, nc); err != nil {
 		return fmt.Errorf("применение конфига: %w", err)
 	}
 
+	a.statsSecret = nc.StatsSecret
 	a.lastVersion = desired.Version
 	a.lastPort = nc.Port
 	if a.lastPort == 0 {

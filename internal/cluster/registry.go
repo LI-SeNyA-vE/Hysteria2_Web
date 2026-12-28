@@ -46,15 +46,16 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 	err := r.db.Where("name = ?", req.Name).First(&s).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		s = models.Server{
-			NodeKeyHash:   req.KeyHash,
-			Name:          req.Name,
-			Role:          req.Role,
-			PublicIP:      req.PublicIP,
-			Hy2Port:       req.Hy2Port,
-			Hy2Version:    req.Hy2Version,
-			CertSHA256:    req.CertSHA256,
-			CascadeTarget: req.CascadeTarget,
-			LastSeenAt:    &now,
+			NodeKeyHash:      req.KeyHash,
+			SupportsProfiles: req.SupportsProfiles,
+			Name:             req.Name,
+			Role:             req.Role,
+			PublicIP:         req.PublicIP,
+			Hy2Port:          req.Hy2Port,
+			Hy2Version:       req.Hy2Version,
+			CertSHA256:       req.CertSHA256,
+			CascadeTarget:    req.CascadeTarget,
+			LastSeenAt:       &now,
 		}
 		if err := r.db.Transaction(func(tx *gorm.DB) error {
 			if req.KeyHash != "" {
@@ -74,12 +75,13 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 			return DesiredNodeConfig{}, ErrNodeKey
 		}
 		updates := map[string]any{
-			"role":         req.Role,
-			"public_ip":    req.PublicIP,
-			"hy2_port":     req.Hy2Port,
-			"hy2_version":  req.Hy2Version,
-			"cert_sha256":  req.CertSHA256,
-			"last_seen_at": &now,
+			"role":              req.Role,
+			"supports_profiles": req.SupportsProfiles,
+			"public_ip":         req.PublicIP,
+			"hy2_port":          req.Hy2Port,
+			"hy2_version":       req.Hy2Version,
+			"cert_sha256":       req.CertSHA256,
+			"last_seen_at":      &now,
 		}
 		// The installer supplies the initial route only. Main owns subsequent changes.
 		r.db.Model(&s).Updates(updates)
@@ -97,8 +99,9 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	}
 
 	updates := map[string]any{
-		"last_seen_at": &now,
-		"hy2_running":  req.Running,
+		"last_seen_at":      &now,
+		"hy2_running":       req.Running,
+		"supports_profiles": req.SupportsProfiles,
 	}
 	if req.CertSHA256 != "" && req.CertSHA256 != s.CertSHA256 {
 		updates["cert_sha256"] = req.CertSHA256
@@ -131,10 +134,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 		if delta <= 0 {
 			continue
 		}
-		if err := r.db.Exec(
-			"UPDATE users SET traffic_used_bytes = traffic_used_bytes + ? WHERE name = ?",
-			delta, name,
-		).Error; err != nil {
+		if err := r.db.AddUsage(name, delta); err != nil {
 			log.Printf("cluster: трафик «%s»: %v", name, err)
 		}
 	}
@@ -178,9 +178,35 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 			users[u.Name] = u.Password
 		}
 		cascadeClient = r.buildCascadeClientForNode1(srvRecord.CascadeTarget, cascadeUser, cascadePass)
-		// A missing explicitly selected exit must never imply direct egress.
+		// Never let an unavailable pinned exit turn ordinary accounts into direct logins.
 		if srvRecord.CascadeTarget != "" && srvRecord.CascadeTarget != "@direct" && cascadeClient == nil {
-			runNode = false
+			clear(users)
+		}
+		if (role == models.RoleMainNode1 || srvRecord.SupportsProfiles) && models.SupportsACL(srvRecord.Hy2Version) {
+			pairs, _ := r.db.ActivePairs(srvRecord.ID)
+			if len(pairs) > 0 && srvRecord.CascadeTarget == "@direct" {
+				var exit models.Server
+				if r.db.Where("role = ?", models.RoleNode2).First(&exit, pairs[0].ExitID).Error == nil {
+					cascadeClient = r.buildCascadeClientForNode1(exit.Name, cascadeUser, cascadePass)
+					if cascadeClient != nil {
+						cascadeClient.DefaultDirect = true
+					}
+				}
+			}
+			for _, p := range pairs {
+				users[p.DirectID] = p.DirectKey
+				if cascadeClient != nil {
+					if cascadeClient.ExitID == p.ExitID {
+						users[p.CascadeID] = p.CascadeKey
+						if cascadeClient.DefaultDirect {
+							cascadeClient.Exceptions = append(cascadeClient.Exceptions, p.CascadeID)
+						}
+					}
+					if !cascadeClient.DefaultDirect {
+						cascadeClient.Exceptions = append(cascadeClient.Exceptions, p.DirectID)
+					}
+				}
+			}
 		}
 		// Не запускаем hysteria без юзеров — он отказывается стартовать с пустым userpass
 		if len(users) == 0 {
@@ -250,7 +276,7 @@ func (r *Registry) buildCascadeClientForNode1(cascadeTarget, cascadeUser, cascad
 		return nil // ещё нет сертификата
 	}
 	config := r.db.HysteriaConfig(node2)
-	return &CascadeClientConfig{
+	return &CascadeClientConfig{ExitID: node2.ID,
 		ServerAddr:   net.JoinHostPort(node2.PublicIP, strconv.Itoa(config.Port)),
 		UserName:     cascadeUser,
 		Password:     cascadePass,

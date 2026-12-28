@@ -1,6 +1,7 @@
 package hysteria
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -12,7 +13,10 @@ import (
 
 // outboundCfg задаёт исходящий socks5-прокси (для каскада node1→node2).
 type outboundCfg struct {
-	Addr string // 127.0.0.1:1080
+	DefaultDirect bool
+	ExitID        uint
+	Exceptions    []string
+	Addr          string // 127.0.0.1:1080
 }
 
 // buildClientYAML записывает client.yaml для подключения к node2 (каскад).
@@ -29,6 +33,9 @@ func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
 			Insecure: true,
 		},
 		Socks5: socks5ListenYAML{Listen: m.socksAddr},
+	}
+	if cc.ObfsPassword == "" {
+		cfg.Obfs = nil
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -85,11 +92,11 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 		m.mu.Unlock()
 	}
 	// A cold start or manual reload may precede the first route sync.
+	var main models.Server
+	if err := m.db.Where("name = ?", "main").Limit(1).Find(&main).Error; err != nil {
+		return err
+	}
 	if outbound == nil {
-		var main models.Server
-		if err := m.db.Select("cascade_target").Where("name = ?", "main").Limit(1).Find(&main).Error; err != nil {
-			return err
-		}
 		if main.CascadeTarget != "" && main.CascadeTarget != "@direct" {
 			return fmt.Errorf("ожидается готовность выбранного Узла 2")
 		}
@@ -102,6 +109,32 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 		userMap[u.Name] = u.Password
 	}
 
+	if main.ID != 0 && models.SupportsACL(main.Hy2Version) {
+		pairs, err := m.db.ActivePairs(main.ID)
+		if err != nil {
+			return err
+		}
+		if outbound != nil {
+			copy := *outbound
+			copy.Exceptions = nil
+			outbound = &copy
+		}
+		for _, p := range pairs {
+			userMap[p.DirectID] = p.DirectKey
+			if outbound == nil {
+				continue
+			}
+			if !outbound.DefaultDirect {
+				outbound.Exceptions = append(outbound.Exceptions, p.DirectID)
+			}
+			if p.ExitID == outbound.ExitID {
+				userMap[p.CascadeID] = p.CascadeKey
+				if outbound.DefaultDirect {
+					outbound.Exceptions = append(outbound.Exceptions, p.CascadeID)
+				}
+			}
+		}
+	}
 	c := m.GetConfig()
 	secret, _ := m.db.GetSetting(models.SettingStatsSecret)
 	cfg := buildCfg(c.Port, m.tlsCertPath(), m.tlsKeyPath(),
@@ -182,7 +215,12 @@ type socks5YAML struct {
 }
 
 type aclYAML struct {
-	Inline []string `yaml:"inline"`
+	Inline []string  `yaml:"inline,omitempty"`
+	Rules  []aclRule `yaml:"rules,omitempty"`
+}
+type aclRule struct {
+	Outbound string `yaml:"outbound"`
+	Match    string `yaml:"match,omitempty"`
 }
 
 func (c *serverYAML) setTransport(t *hyconfig.Transport) {
@@ -235,6 +273,18 @@ func buildCfg(port int, certPath, keyPath, obfs, masqURL, statsSecret, bwUp, bwD
 		}}
 		// без ACL hysteria2 игнорирует кастомные outbound и идёт direct
 		cfg.ACL = &aclYAML{Inline: []string{"cascade(all)"}}
+		if len(out.Exceptions) > 0 || out.DefaultDirect {
+			normal, alternate := "cascade", "direct"
+			if out.DefaultDirect {
+				normal, alternate = alternate, normal
+			}
+			cfg.ACL = &aclYAML{}
+			if len(out.Exceptions) > 0 {
+				ids, _ := json.Marshal(out.Exceptions)
+				cfg.ACL.Rules = append(cfg.ACL.Rules, aclRule{Outbound: alternate, Match: "auth.id in " + string(ids)})
+			}
+			cfg.ACL.Rules = append(cfg.ACL.Rules, aclRule{Outbound: normal})
+		}
 	}
 
 	return cfg
