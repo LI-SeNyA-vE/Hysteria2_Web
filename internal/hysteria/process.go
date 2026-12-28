@@ -17,7 +17,7 @@ type supervisor struct {
 	args      []string // аргументы процесса, например ["server","-c","server.yaml"]
 	logWriter io.Writer
 	mu        sync.Mutex
-	cmd       *exec.Cmd
+	done      chan struct{}
 	isRunning bool
 	cancel    context.CancelFunc
 }
@@ -135,7 +135,12 @@ func (s *supervisor) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.isRunning = true
-	go s.supervise(ctx)
+	done := make(chan struct{})
+	s.done = done
+	go func() {
+		defer close(done)
+		s.supervise(ctx)
+	}()
 }
 
 func (s *supervisor) supervise(ctx context.Context) {
@@ -152,16 +157,9 @@ func (s *supervisor) supervise(ctx context.Context) {
 		cmd.Stdout = out
 		cmd.Stderr = out
 
-		s.mu.Lock()
-		s.cmd = cmd
-		s.mu.Unlock()
-
 		log.Printf("hysteria2: запуск (%v)", s.args)
 		if err := cmd.Start(); err != nil {
 			log.Printf("hysteria2 %v: не удалось запустить: %v, повтор через %v", s.args[0], err, backoff)
-			s.mu.Lock()
-			s.cmd = nil
-			s.mu.Unlock()
 			select {
 			case <-time.After(backoff):
 			case <-ctx.Done():
@@ -178,15 +176,9 @@ func (s *supervisor) supervise(ctx context.Context) {
 		case <-ctx.Done():
 			_ = cmd.Process.Kill()
 			<-done
-			s.mu.Lock()
-			s.cmd = nil
-			s.mu.Unlock()
 			log.Printf("hysteria2 %v: остановлен", s.args[0])
 			return
 		case err := <-done:
-			s.mu.Lock()
-			s.cmd = nil
-			s.mu.Unlock()
 			if err != nil {
 				log.Printf("hysteria2 %v: упал (%v), перезапуск через %v", s.args[0], err, backoff)
 				select {
@@ -210,16 +202,9 @@ func (s *supervisor) stop() {
 		return
 	}
 	s.isRunning = false
-	cancel := s.cancel
-	cmd := s.cmd
+	s.cancel()
+	<-s.done
 	s.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
 }
 
 func (s *supervisor) running() bool {

@@ -11,7 +11,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5433:5432"   # DataGrip: localhost:5433 (5432 может быть занят)
+      - "127.0.0.1:5433:5432"   # DataGrip: localhost:5433 (5432 может быть занят)
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U panel -d hy2panel"]
       interval: 5s
@@ -27,7 +27,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8090:8080"        # UI + API: http://localhost:8090
+      - "127.0.0.1:8090:8080"        # UI + API: http://localhost:8090
       - "1443:1443/udp"    # VPN-клиенты → подключаются после Install+Start
     volumes:
       - panel_data:/app/data   # бинарь hysteria2, сертификат, server.yaml
@@ -51,7 +51,7 @@ services:
     depends_on:
       - panel
     ports:
-      - "8091:8080"          # HTTP API ноды (для отладки)
+      - "127.0.0.1:8091:8080"          # HTTP API ноды (для отладки)
       - "2443:2443/udp"      # Hysteria2 VPN для node1
     volumes:
       - node1_data:/app/data
@@ -74,7 +74,7 @@ services:
     depends_on:
       - panel
     ports:
-      - "8092:8080"          # HTTP API ноды (для отладки)
+      - "127.0.0.1:8092:8080"          # HTTP API ноды (для отладки)
       - "2444:2444/udp"      # Hysteria2 для каскада
     volumes:
       - node2_data:/app/data

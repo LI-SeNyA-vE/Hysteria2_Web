@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"hysteria2-web/internal/cluster"
+	"hysteria2-web/internal/models"
 )
 
 func (s *Server) handleNodeRegister(w http.ResponseWriter, r *http.Request) {
@@ -17,8 +18,8 @@ func (s *Server) handleNodeRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверный JSON")
 		return
 	}
-	if req.Name == "" || req.Role == "" {
-		writeErr(w, http.StatusBadRequest, "name и role обязательны")
+	if req.Name == "" || req.Name == "main" || (req.Role != models.RoleNode1 && req.Role != models.RoleNode2) || req.Hy2Port < 1 || req.Hy2Port > 65535 {
+		writeErr(w, http.StatusBadRequest, "проверьте имя, роль ноды и UDP-порт")
 		return
 	}
 	desired, err := s.registry.Register(req)
@@ -37,6 +38,10 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var req cluster.HeartbeatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "неверный JSON")
+		return
+	}
+	if req.Name == "" || req.Name == "main" {
+		writeErr(w, http.StatusBadRequest, "неверное имя ноды")
 		return
 	}
 	desired, err := s.registry.Heartbeat(req)

@@ -3,14 +3,14 @@ package hysteria
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"hysteria2-web/internal/release"
 )
 
 func (m *Manager) binaryPath() string {
@@ -44,7 +44,7 @@ func (m *Manager) downloadBinary(ctx context.Context) error {
 
 	filename := fmt.Sprintf("hysteria-%s-%s", goos, arch)
 	url := fmt.Sprintf(
-		"https://github.com/HyNetworks/hysteria/releases/download/app%%2F%s/%s",
+		"https://github.com/apernet/hysteria/releases/download/app%%2F%s/%s",
 		hysteriaDownloadVersion, filename,
 	)
 
@@ -53,36 +53,16 @@ func (m *Manager) downloadBinary(ctx context.Context) error {
 		return fmt.Errorf("создание bin директории: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
+	// GitHub release asset digests for app/v2.14.1.
+	digests := map[string]string{
+		"hysteria-linux-amd64":  "365d2ad2c8c3c5318930ed85f9ed2c204154af4159da327d44253f66fc200115",
+		"hysteria-linux-arm64":  "01dc94b66fbe0b59e8ccfcc9884bf86436f705aa85d5ad91b41e4392edc2ac18",
+		"hysteria-darwin-amd64": "564abf867d35259e59d4101909973927ea2b1d5f9e7a64463a8f03f839eb574b",
+		"hysteria-darwin-arm64": "d2f91dcd20f87a18b7747c80b916cc43574ce8c3ac924ba80ecd104638208ddb",
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("скачивание hysteria2: %w", err)
+	digest, ok := digests[filename]
+	if !ok {
+		return fmt.Errorf("нет контрольной суммы для %s", filename)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub вернул HTTP %d (url: %s)", resp.StatusCode, url)
-	}
-
-	tmpPath := m.binaryPath() + ".tmp"
-	f, err := os.Create(tmpPath)
-	if err != nil {
-		return fmt.Errorf("создание временного файла: %w", err)
-	}
-
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		os.Remove(tmpPath)
-		return fmt.Errorf("запись бинаря: %w", err)
-	}
-	f.Close()
-
-	if err := os.Chmod(tmpPath, 0o755); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	return os.Rename(tmpPath, m.binaryPath())
+	return release.Download(ctx, url, m.binaryPath(), digest)
 }

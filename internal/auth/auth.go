@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -113,12 +112,11 @@ func (a *Auth) IssueToken() (string, error) {
 
 // Verify проверяет подпись и срок токена.
 func (a *Auth) Verify(token string) error {
-	_, err := jwt.Parse(token, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("неожиданный метод подписи: %v", t.Header["alg"])
-		}
-		return a.jwtSecret, nil
-	})
+	if len(a.jwtSecret) == 0 {
+		return errors.New("сессии отключены для этой роли")
+	}
+	_, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return a.jwtSecret, nil },
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(), jwt.WithSubject("admin"))
 	if err != nil {
 		return errors.New("невалидный токен")
 	}

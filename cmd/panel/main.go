@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -14,8 +15,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-
-	"io"
 
 	"hysteria2-web/internal/api"
 	"hysteria2-web/internal/auth"
@@ -29,6 +28,8 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", "panel.yaml", "путь к файлу конфигурации")
+	prepare := flag.Bool("prepare-install", false, "проверить порты и вывести YAML для новой установки")
+	installVPN := flag.Bool("install-hysteria", false, "установить Hysteria без запуска служб")
 	flag.Parse()
 
 	// Перехватываем log.Default() в кольцевой буфер (параллельно с os.Stderr).
@@ -38,6 +39,21 @@ func main() {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Fatalf("конфигурация: %v", err)
+	}
+
+	if *installVPN {
+		if cfg.RunsHysteria() {
+			if err := hysteria.New(cfg.DataDir, cfg.Hy2.Port, nil).Install(context.Background()); err != nil {
+				log.Fatal(err)
+			}
+		}
+		return
+	}
+	if *prepare {
+		if err := prepareInstall(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -70,7 +86,7 @@ func main() {
 	}
 
 	if cfg.RunsHysteria() {
-		mgr = hysteria.New(cfg.DataDir, cfg.Hy2.Port, d)
+		mgr = hysteria.NewWithPorts(cfg.DataDir, cfg.Hy2.Port, cfg.Hy2.StatsPort, cfg.Hy2.SocksPort, d)
 		if err := mgr.RestoreACME(ctx); err != nil {
 			log.Printf("не удалось запустить продление ACME: %v", err)
 		}
@@ -193,6 +209,11 @@ func main() {
 }
 
 func registerSelf(d *db.DB, cfg *config.Config, mgr *hysteria.Manager) {
+	host, port, _ := net.SplitHostPort(cfg.HTTPAddr)
+	if host == "" {
+		host = "localhost"
+	}
+	panelURL := "http://" + net.JoinHostPort(host, port)
 	now := time.Now()
 	hy2Ver := ""
 	if mgr != nil {
@@ -205,7 +226,7 @@ func registerSelf(d *db.DB, cfg *config.Config, mgr *hysteria.Manager) {
 			Name:       "main",
 			Role:       cfg.Role,
 			PublicIP:   cfg.PublicIP,
-			PanelURL:   "http://localhost" + cfg.HTTPAddr,
+			PanelURL:   panelURL,
 			Hy2Port:    cfg.Hy2.Port,
 			Hy2Version: hy2Ver,
 			LastSeenAt: &now,
@@ -218,7 +239,7 @@ func registerSelf(d *db.DB, cfg *config.Config, mgr *hysteria.Manager) {
 	updates := map[string]any{
 		"role":         cfg.Role,
 		"public_ip":    cfg.PublicIP,
-		"panel_url":    "http://localhost" + cfg.HTTPAddr,
+		"panel_url":    panelURL,
 		"hy2_port":     cfg.Hy2.Port,
 		"last_seen_at": &now,
 	}

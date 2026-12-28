@@ -15,6 +15,7 @@ import (
 	"hysteria2-web/internal/db"
 	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
+	"hysteria2-web/internal/portcheck"
 )
 
 var hysteriaBandwidth = regexp.MustCompile(`(?i)^(0|[0-9]+\s*(bps|b|kbps|kb|k|mbps|mb|m|gbps|gb|g|tbps|tb|t))$`)
@@ -70,6 +71,7 @@ func (s *Server) handleUpdateNodeConfig(w http.ResponseWriter, r *http.Request) 
 // saveServerHysteria snapshots one server's effective settings in a single update.
 func (s *Server) saveServerHysteria(w http.ResponseWriter, r *http.Request, server models.Server) {
 	config := s.db.HysteriaConfig(server)
+	previousPort := config.Port
 	payload := struct {
 		*db.HysteriaConfig
 		Transport *hyconfig.Transport `json:"transport"`
@@ -114,6 +116,23 @@ func (s *Server) saveServerHysteria(w http.ResponseWriter, r *http.Request, serv
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "не удалось подготовить настройки транспорта")
 		return
+	}
+	if config.Port != previousPort {
+		var checkErr error
+		if server.Role == models.RoleMainNode1 && s.manager != nil {
+			checkErr = s.manager.CheckPort(config.Port)
+		} else if s.registry != nil {
+			checkErr = s.registry.CheckNodePort(r.Context(), server.Name, config.Port)
+		}
+		var conflict *portcheck.Conflict
+		if errors.As(checkErr, &conflict) {
+			writeJSON(w, http.StatusConflict, map[string]any{"message": conflict.Error(), "suggestedPort": conflict.Alternative})
+			return
+		}
+		if checkErr != nil {
+			writeErr(w, http.StatusConflict, checkErr.Error())
+			return
+		}
 	}
 	result := s.db.WithContext(r.Context()).Model(&models.Server{}).Where("id = ?", server.ID).Updates(map[string]any{
 		"hysteria_transport": string(transport), "config_port": config.Port, "obfs_password": config.ObfsPassword, "sni": config.SNI,

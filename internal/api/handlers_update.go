@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"runtime"
 	"time"
 
+	"hysteria2-web/internal/release"
 	"hysteria2-web/internal/version"
 )
 
-const githubRepo = "LI-SeNyA-vE/Hysteria2_Web"
+const githubRepo = release.Repository
 
 type githubRelease struct {
 	TagName string `json:"tag_name"`
@@ -64,38 +63,10 @@ func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	arch := runtime.GOARCH // amd64, arm64
-	goos := runtime.GOOS  // linux, darwin
-	assetName := fmt.Sprintf("panel-%s-%s", goos, arch)
-	downloadURL := fmt.Sprintf(
-		"https://github.com/%s/releases/download/%s/%s",
-		githubRepo, rel.TagName, assetName, // используем точную версию из API
-	)
-
-	// Путь к запущенному бинарю
-	exePath, err := os.Executable()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "не удалось определить путь к бинарю: "+err.Error())
+	if err := release.UpdatePanel(r.Context(), rel.TagName); err != nil {
+		writeErr(w, http.StatusBadGateway, "обновление отменено: "+err.Error())
 		return
 	}
-
-	// Скачиваем напрямую поверх текущего бинаря
-	// (файл открыт на запись пока процесс держит его на чтение — на Linux это ок)
-	if err := downloadFile(r.Context(), downloadURL, exePath+".new"); err != nil {
-		writeErr(w, http.StatusInternalServerError, "ошибка скачивания: "+err.Error())
-		return
-	}
-
-	// Атомарная замена через rename; если разные устройства — копируем вручную
-	if err := os.Rename(exePath+".new", exePath); err != nil {
-		if copyErr := copyFile(exePath+".new", exePath); copyErr != nil {
-			os.Remove(exePath + ".new")
-			writeErr(w, http.StatusInternalServerError, "ошибка замены бинаря: "+err.Error()+" / "+copyErr.Error())
-			return
-		}
-		os.Remove(exePath + ".new")
-	}
-
 	writeJSON(w, http.StatusOK, map[string]string{
 		"message": "обновление установлено, перезапуск...",
 		"version": rel.TagName,
@@ -124,44 +95,4 @@ func (s *Server) handlePushNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		"version": rel.TagName,
 		"message": "ноды обновятся в течение 10 секунд",
 	})
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	out.Close()
-	return err
-}
-
-func downloadFile(ctx context.Context, url, destPath string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d при скачивании %s", resp.StatusCode, url)
-	}
-	f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, resp.Body)
-	f.Close()
-	if err != nil {
-		os.Remove(destPath)
-	}
-	return err
 }

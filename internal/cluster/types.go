@@ -25,14 +25,16 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
-	Name         string               `json:"name"`
-	Running      bool                 `json:"running"`
-	CertSHA256   string               `json:"certSha256"`
-	Usage        map[string]UsageStat `json:"usage"`
-	Logs         []string             `json:"logs,omitempty"`         // последние строки из logbuf hysteria2
-	PanelVersion string               `json:"panelVersion,omitempty"` // текущая версия панели на ноде
-	Hy2Version   string               `json:"hy2Version,omitempty"`
-	Hy2Port      int                  `json:"hy2Port,omitempty"`
+	SupportsPortCheck bool                 `json:"supportsPortCheck,omitempty"`
+	PortResult        *PortProbe           `json:"portResult,omitempty"`
+	Name              string               `json:"name"`
+	Running           bool                 `json:"running"`
+	CertSHA256        string               `json:"certSha256"`
+	Usage             map[string]UsageStat `json:"usage"`
+	Logs              []string             `json:"logs,omitempty"`         // последние строки из logbuf hysteria2
+	PanelVersion      string               `json:"panelVersion,omitempty"` // текущая версия панели на ноде
+	Hy2Version        string               `json:"hy2Version,omitempty"`
+	Hy2Port           int                  `json:"hy2Port,omitempty"`
 }
 
 // NodeServerConfig — параметры, которые main передаёт ноде для генерации server.yaml.
@@ -60,6 +62,7 @@ type CascadeClientConfig struct {
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.
 // Version меняется только при изменении контента — нода применяет только при version != lastApplied.
 type DesiredNodeConfig struct {
+	PortCheck           *PortProbe           `json:"portCheck,omitempty"`
 	Version             int64                `json:"version"`
 	ServerConfig        NodeServerConfig     `json:"serverConfig"`
 	CascadeClient       *CascadeClientConfig `json:"cascadeClient,omitempty"`

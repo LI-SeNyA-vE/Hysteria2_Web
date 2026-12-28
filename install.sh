@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # install.sh — установка Hysteria2 Web Panel на Linux VPS.
-# Работает без вопросов: все параметры берутся из переменных окружения PANEL_*
-# или из встроенных значений по умолчанию.
+# При конфликте портов предлагает свободный порт через /dev/tty.
 #
 # Переменные окружения (все опциональны для главной панели):
 #   PANEL_ROLE           — роль: main_node1 / node1 / node2 / main  (по умолч.: main_node1)
-#   PANEL_HTTP_ADDR      — адрес HTTP панели                         (по умолч.: :8080)
+#   PANEL_HTTP_ADDR      — адрес HTTP панели                         (по умолч.: 127.0.0.1:8080)
 #   PANEL_PUBLIC_IP      — публичный IP сервера                      (авто-определяется)
 #   PANEL_HY2_PORT       — UDP-порт Hysteria2                        (по умолч.: 443)
+#   PANEL_STATS_PORT     — локальная статистика (TCP 9999)
+#   PANEL_SOCKS_PORT     — локальный SOCKS5 каскада (TCP 1080)
+#   PANEL_PUBLIC_URL     — https://домен:порт для подписок
 #   PANEL_DATA_DIR       — директория данных                         (по умолч.: /var/lib/hysteria2-panel)
 #   PANEL_DB_DSN         — PostgreSQL DSN (если пусто — используется встроенный SQLite)
 #   PANEL_MAIN_URL       — URL главной панели    (обязателен для node1/node2)
 #   PANEL_NODE_TOKEN     — Node Token            (обязателен для node1/node2)
 #   PANEL_CASCADE_TARGET — hostname node2 для каскада (только node1, необязательно)
 set -euo pipefail
+umask 077
 
 REPO="LI-SeNyA-vE/Hysteria2_Web"
 INSTALL_DIR="/opt/hysteria2-panel"
@@ -37,145 +40,68 @@ case "$ARCH" in
   *)       error "Неподдерживаемая архитектура: $ARCH" ;;
 esac
 
-# ── Параметры из env или дефолтов ────────────────────────────────────────────
+for tool in systemctl curl sha256sum mktemp; do
+    command -v "$tool" >/dev/null || error "Установите $tool и повторите установку"
+done
+[[ -d /run/systemd/system ]] || error "Требуется запущенный systemd"
+[[ -x /sbin/sysctl ]] || warn "Без procps служба пропустит настройку буферов UDP"
+[[ -r /etc/ssl/certs/ca-certificates.crt || -r /etc/pki/tls/certs/ca-bundle.crt || -r /etc/ssl/cert.pem ]] || error "Установите ca-certificates"
+
 ROLE="${PANEL_ROLE:-main_node1}"
-HTTP_ADDR="${PANEL_HTTP_ADDR:-:8080}"
-HY2_PORT="${PANEL_HY2_PORT:-443}"
 DATA_DIR="${PANEL_DATA_DIR:-/var/lib/hysteria2-panel}"
-DB_DSN="${PANEL_DB_DSN:-}"
-MAIN_URL="${PANEL_MAIN_URL:-}"
-NODE_TOKEN="${PANEL_NODE_TOKEN:-}"
-CASCADE_TARGET="${PANEL_CASCADE_TARGET:-}"
-
-# Публичный IP — из env или авто-определение
-if [[ -n "${PANEL_PUBLIC_IP:-}" ]]; then
-    PUBLIC_IP="$PANEL_PUBLIC_IP"
-else
-    info "Определяем публичный IP..."
-    PUBLIC_IP=$(curl -s --max-time 10 ifconfig.me 2>/dev/null || \
-                curl -s --max-time 10 api.ipify.org 2>/dev/null || \
-                echo "0.0.0.0")
-fi
-
-# ── Валидация ────────────────────────────────────────────────────────────────
-case "$ROLE" in
-  main|main_node1)
-    ;;
-  node1|node2)
-    [[ -n "$MAIN_URL" ]]    || error "PANEL_MAIN_URL обязателен для роли $ROLE"
-    [[ -n "$NODE_TOKEN" ]]  || error "PANEL_NODE_TOKEN обязателен для роли $ROLE"
-    ;;
-  *)
-    error "Неизвестная роль: $ROLE. Допустимые: main, main_node1, node1, node2"
-    ;;
-esac
-
-# ── Проверка доступности портов ───────────────────────────────────────────────
-HTTP_PORT="${HTTP_ADDR##*:}"
-# Проверяем только если сервис НЕ запущен (при обновлении порт будет занят самой панелью)
-if ! systemctl is-active --quiet hysteria2-panel 2>/dev/null; then
-    if ss -tlnH 2>/dev/null | awk '{print $4}' | grep -qE ":${HTTP_PORT}$"; then
-        error "Порт ${HTTP_PORT} уже занят. Укажите другой: PANEL_HTTP_ADDR=:9090 ... bash"
-    fi
-fi
-if ss -ulnH 2>/dev/null | awk '{print $4}' | grep -qE ":${HY2_PORT}$"; then
-    warn "UDP-порт ${HY2_PORT} уже занят — hysteria2 может не запуститься. Укажите другой: PANEL_HY2_PORT=8443 ... bash"
-fi
-
-# ── Информация об установке ───────────────────────────────────────────────────
-echo ""
-echo "╔══════════════════════════════════════════╗"
-echo "║     Hysteria2 Web Panel — Установка      ║"
-echo "╚══════════════════════════════════════════╝"
-echo ""
-info "Роль:       $ROLE"
-info "IP:         $PUBLIC_IP"
-info "HTTP порт:  $HTTP_ADDR"
-info "HY2 порт:   $HY2_PORT"
-info "Данные:     $DATA_DIR"
-[[ -n "$DB_DSN" ]] && info "БД:         PostgreSQL" || info "БД:         SQLite (встроенная)"
-echo ""
-
-# ── Остановка сервиса перед обновлением ──────────────────────────────────────
-if systemctl is-active --quiet hysteria2-panel 2>/dev/null; then
-    info "Останавливаем службу для обновления..."
-    systemctl stop hysteria2-panel
-fi
-
-# ── Скачивание бинаря ────────────────────────────────────────────────────────
 ASSET_NAME="panel-linux-$GOARCH"
 VERSION="${PANEL_VERSION:-latest}"
-
-if [[ "$VERSION" == "latest" ]]; then
-    DOWNLOAD_URL="https://github.com/$REPO/releases/latest/download/$ASSET_NAME"
+if [[ "$VERSION" == latest ]]; then
+    RELEASE_URL="https://github.com/$REPO/releases/latest/download"
 else
-    DOWNLOAD_URL="https://github.com/$REPO/releases/download/$VERSION/$ASSET_NAME"
+    RELEASE_URL="https://github.com/$REPO/releases/download/$VERSION"
 fi
 
-mkdir -p "$INSTALL_DIR" "$DATA_DIR"
-info "Скачиваем $DOWNLOAD_URL ..."
-TMP_BINARY="$BINARY.tmp"
-curl -fL --location "$DOWNLOAD_URL" -o "$TMP_BINARY"
-chmod +x "$TMP_BINARY"
-mv -f "$TMP_BINARY" "$BINARY"
-info "Бинарь установлен в $BINARY"
+download() {
+    curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 -fsSL "$1" -o "$2"
+}
 
-# ── Скачивание hysteria2 (только для ролей, запускающих VPN-сервер) ──────────
-if [[ "$ROLE" == "main_node1" || "$ROLE" == "node1" || "$ROLE" == "node2" ]]; then
-    HY2_VERSION="v2.14.1"
-    HY2_TAG="app%2F${HY2_VERSION}"
-    HY2_ASSET="hysteria-linux-${GOARCH}"
-    HY2_URL="https://github.com/apernet/hysteria/releases/download/${HY2_TAG}/${HY2_ASSET}"
-    HY2_BIN_DIR="${DATA_DIR}/bin"
-    HY2_BIN="${HY2_BIN_DIR}/hysteria"
+mkdir -p "$INSTALL_DIR"
+stage=$(mktemp -d "$INSTALL_DIR/.install.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+info "Загружаем панель для $GOARCH"
+download "$RELEASE_URL/$ASSET_NAME" "$stage/$ASSET_NAME"
+download "$RELEASE_URL/$ASSET_NAME.sha256" "$stage/checksum"
+read -r digest _ < "$stage/checksum"
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || error "Некорректная контрольная сумма"
+printf '%s  %s\n' "$digest" "$stage/$ASSET_NAME" | sha256sum -c - || error "Ошибка проверки панели"
+chmod 700 "$stage/$ASSET_NAME"
 
-    mkdir -p "$HY2_BIN_DIR"
-    if [[ ! -f "$HY2_BIN" ]]; then
-        info "Скачиваем hysteria2 ${HY2_VERSION} ..."
-        curl -fL --location "$HY2_URL" -o "${HY2_BIN}.tmp"
-        chmod +x "${HY2_BIN}.tmp"
-        mv -f "${HY2_BIN}.tmp" "$HY2_BIN"
-        info "hysteria2 установлен в $HY2_BIN"
-    else
-        info "hysteria2 уже установлен: $HY2_BIN"
-    fi
+if [[ -f "$CONFIG_FILE" ]]; then
+    [[ -f "$SERVICE_FILE" ]] || error "Найдена конфигурация без службы. Проверьте $CONFIG_FILE"
+    info "Обновляем бинарник с текущими настройками $CONFIG_FILE"
+    chmod 600 "$CONFIG_FILE"
+    mv -f "$stage/$ASSET_NAME" "$BINARY"
+    systemctl restart hysteria2-panel
+    sleep 2
+    systemctl is-active --quiet hysteria2-panel || error "Проверьте journalctl -u hysteria2-panel"
+    exit 0
+fi
+[[ ! -e "$SERVICE_FILE" && ! -e "$BINARY" ]] || error "Найдена другая установка hysteria2-panel. Проверьте каталог и службу."
+[[ "$DATA_DIR" == /* ]] || error "Укажите абсолютный PANEL_DATA_DIR"
+export PANEL_DATA_DIR="$DATA_DIR"
+export PANEL_HTTP_ADDR="${PANEL_HTTP_ADDR:-127.0.0.1:8080}"
+if [[ -z "${PANEL_PUBLIC_IP:-}" ]]; then
+    PANEL_PUBLIC_IP=$(curl -fsS --max-time 10 https://api.ipify.org || curl -fsS --max-time 10 https://ifconfig.me/ip) ||
+        error "Задайте PANEL_PUBLIC_IP вручную"
+    [[ "$PANEL_PUBLIC_IP" =~ ^[0-9a-fA-F:.]+$ ]] || error "Задайте PANEL_PUBLIC_IP вручную"
+    export PANEL_PUBLIC_IP
+fi
+"$stage/$ASSET_NAME" -config /dev/null -prepare-install > "$stage/panel.yaml"
+mkdir -p "$DATA_DIR"
+
+if [[ "$ROLE" != main ]]; then
+    info "Проверяем установку Hysteria2"
+    "$stage/$ASSET_NAME" -config "$stage/panel.yaml" -install-hysteria
 fi
 
-# ── Конфиг ───────────────────────────────────────────────────────────────────
-cat > "$CONFIG_FILE" <<YAML
-role: $ROLE
-httpAddr: "$HTTP_ADDR"
-dataDir: "$DATA_DIR"
-publicIp: "$PUBLIC_IP"
-
-hy2:
-  port: $HY2_PORT
-YAML
-
-if [[ -n "$DB_DSN" ]]; then
-    cat >> "$CONFIG_FILE" <<YAML
-
-db:
-  dsn: "$DB_DSN"
-YAML
-fi
-
-if [[ "$ROLE" == "node1" || "$ROLE" == "node2" ]]; then
-    cat >> "$CONFIG_FILE" <<YAML
-
-main:
-  url: "$MAIN_URL"
-  token: "$NODE_TOKEN"
-YAML
-fi
-
-if [[ "$ROLE" == "node1" && -n "$CASCADE_TARGET" ]]; then
-    cat >> "$CONFIG_FILE" <<YAML
-
-cascadeTarget: "$CASCADE_TARGET"
-YAML
-fi
-
+mv -f "$stage/$ASSET_NAME" "$BINARY"
+mv "$stage/panel.yaml" "$CONFIG_FILE"
 info "Конфиг записан в $CONFIG_FILE"
 
 # ── systemd юнит ─────────────────────────────────────────────────────────────
@@ -188,6 +114,9 @@ Wants=network.target
 [Service]
 Type=simple
 User=root
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
 ExecStart=$BINARY -config $CONFIG_FILE
 WorkingDirectory=$INSTALL_DIR
 Restart=always
@@ -195,8 +124,8 @@ RestartSec=5
 LimitNOFILE=65536
 
 # QUIC / UDP буферы
-ExecStartPre=/sbin/sysctl -w net.core.rmem_max=7500000
-ExecStartPre=/sbin/sysctl -w net.core.wmem_max=7500000
+ExecStartPre=-/sbin/sysctl -w net.core.rmem_max=7500000
+ExecStartPre=-/sbin/sysctl -w net.core.wmem_max=7500000
 
 [Install]
 WantedBy=multi-user.target
@@ -210,18 +139,18 @@ sleep 2
 if systemctl is-active --quiet hysteria2-panel; then
     info "Служба hysteria2-panel запущена успешно!"
 else
-    warn "Служба не запустилась, проверьте: journalctl -u hysteria2-panel -n 50"
+    error "Служба не запустилась, проверьте: journalctl -u hysteria2-panel -n 50"
 fi
 
 echo ""
 echo "╔══════════════════════════════════════════╗"
 echo "║          Установка завершена             ║"
 echo "╠══════════════════════════════════════════╣"
-printf "║  Панель: http://%-25s║\n" "${PUBLIC_IP}${HTTP_ADDR}"
 echo "║  Логи:   journalctl -u hysteria2-panel  ║"
 echo "╚══════════════════════════════════════════╝"
 echo ""
 if [[ "$ROLE" == "main" || "$ROLE" == "main_node1" ]]; then
+    echo "  Адрес и порты указаны выше и в $CONFIG_FILE. Для 127.0.0.1 используйте SSH-туннель."
     echo "  Пароль admin показывается ОДИН РАЗ при первом старте:"
     echo "  journalctl -u hysteria2-panel | grep Пароль"
     echo ""

@@ -19,6 +19,7 @@ import (
 	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/logbuf"
 	"hysteria2-web/internal/models"
+	"hysteria2-web/internal/portcheck"
 )
 
 // NodeCascadeClient — параметры для запуска hysteria2 client (каскад node1→node2).
@@ -57,22 +58,29 @@ type Status struct {
 
 // Manager управляет жизненным циклом hysteria2 как дочернего процесса.
 type Manager struct {
-	dataDir         string
-	tlsMu           sync.RWMutex
-	acme            acmeControl
-	managedCertPath string
-	managedKeyPath  string
-	port            int
-	db              *db.DB
-	logBuf          *logbuf.Buffer
-	mu              sync.Mutex
-	srv             *supervisor  // server-процесс
-	clientSrv       *supervisor  // client-процесс (каскад, только на node1)
-	currentCascade  *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
+	dataDir              string
+	tlsMu                sync.RWMutex
+	acme                 acmeControl
+	managedCertPath      string
+	managedKeyPath       string
+	port                 int
+	statsAddr, socksAddr string
+	activePort           int
+	db                   *db.DB
+	logBuf               *logbuf.Buffer
+	mu                   sync.Mutex
+	srv                  *supervisor  // server-процесс
+	clientSrv            *supervisor  // client-процесс (каскад, только на node1)
+	currentCascade       *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
 }
 
 func New(dataDir string, port int, d *db.DB) *Manager {
-	return &Manager{dataDir: dataDir, port: port, db: d, logBuf: logbuf.New()}
+	return NewWithPorts(dataDir, port, 9999, 1080, d)
+}
+
+func NewWithPorts(dataDir string, port, statsPort, socksPort int, d *db.DB) *Manager {
+	return &Manager{dataDir: dataDir, port: port, db: d, logBuf: logbuf.New(),
+		statsAddr: fmt.Sprintf("127.0.0.1:%d", statsPort), socksAddr: fmt.Sprintf("127.0.0.1:%d", socksPort)}
 }
 
 // LogBuf возвращает буфер логов hysteria2 (stdout/stderr дочернего процесса).
@@ -86,7 +94,20 @@ func (m *Manager) Install(ctx context.Context) error {
 	return m.downloadBinary(ctx)
 }
 
-// Start генерирует конфиг и запускает hysteria2 под супервизором.
+// CheckPort skips the UDP listener already owned by this manager.
+func (m *Manager) CheckPort(port int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("нужен UDP-порт от 1 до 65535")
+	}
+	m.mu.Lock()
+	ownsPort := m.srv != nil && m.srv.running() && m.activePort == port
+	m.mu.Unlock()
+	if ownsPort {
+		return nil
+	}
+	return portcheck.CheckUDP(port)
+}
+
 func (m *Manager) Start() error {
 	if !m.isBinaryInstalled() {
 		return fmt.Errorf("hysteria2 не установлен, нажмите «Установить» сначала")
@@ -112,17 +133,23 @@ func (m *Manager) Start() error {
 		return err
 	}
 
+	port := m.GetConfig().Port
+	if err := m.CheckPort(port); err != nil {
+		return err
+	}
 	if err := m.buildServerYAML(nil); err != nil {
 		return fmt.Errorf("генерация server.yaml: %w", err)
 	}
 
 	m.mu.Lock()
+	m.activePort = port
 	if m.srv == nil {
 		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)
 	}
+	srv := m.srv
 	m.mu.Unlock()
 
-	m.srv.start()
+	srv.start()
 	if err := m.db.SetSetting(models.SettingHy2ManualStop, "0"); err != nil {
 		return err
 	}
@@ -136,6 +163,9 @@ func (m *Manager) Stop() error {
 	m.mu.Unlock()
 	if s != nil {
 		s.stop()
+	}
+	if m.db == nil {
+		return nil
 	}
 	return m.db.SetSetting(models.SettingHy2Running, "0")
 }
@@ -255,6 +285,14 @@ func (m *Manager) CertSHA256() string {
 // Run=false означает "не запускай сервер", но каскадный клиент всё равно стартует если задан.
 func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	// Для любого запуска нужен бинарь и сертификат
+	if nc.Port == 0 {
+		nc.Port = m.port
+	}
+	if nc.Run {
+		if err := m.CheckPort(nc.Port); err != nil {
+			return err
+		}
+	}
 	if nc.Run || nc.Cascade != nil {
 		if !m.isBinaryInstalled() {
 			if err := m.downloadBinary(ctx); err != nil {
@@ -271,7 +309,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	// Сохраняем каскад в менеджере — Start() и ReloadConfig() будут его использовать.
 	m.mu.Lock()
 	if nc.Cascade != nil {
-		m.currentCascade = &outboundCfg{Addr: "127.0.0.1:1080"}
+		m.currentCascade = &outboundCfg{Addr: m.socksAddr}
 	} else {
 		m.currentCascade = nil
 	}
@@ -281,7 +319,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	if nc.Run {
 		var ob *outboundCfg
 		if nc.Cascade != nil {
-			ob = &outboundCfg{Addr: "127.0.0.1:1080"}
+			ob = &outboundCfg{Addr: m.socksAddr}
 		}
 		if err := m.buildServerYAMLFromConfig(nc.Transport, nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)
@@ -290,9 +328,11 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		if m.srv != nil {
 			m.srv.stop()
 		}
+		m.activePort = nc.Port
 		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)
+		srv := m.srv
 		m.mu.Unlock()
-		m.srv.start()
+		srv.start()
 	} else {
 		m.mu.Lock()
 		s := m.srv

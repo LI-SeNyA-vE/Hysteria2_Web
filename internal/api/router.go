@@ -31,7 +31,11 @@ func NewServer(a *auth.Auth, d *db.DB, dev bool, mgr *hysteria.Manager, reg *clu
 // Handler строит chi-роутер для всей панели.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Logger)
+	if s.db == nil {
+		return http.NotFoundHandler()
+	}
+	r.Use(middleware.RequestSize(2 << 20))
+	r.Use(middleware.NoCache)
 	r.Use(middleware.Recoverer)
 
 	if s.dev {

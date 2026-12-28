@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"hysteria2-web/internal/config"
 	"hysteria2-web/internal/hysteria"
+	"hysteria2-web/internal/portcheck"
 	"hysteria2-web/internal/version"
 )
 
@@ -78,7 +81,7 @@ func (a *NodeAgent) register(ctx context.Context) error {
 }
 
 func (a *NodeAgent) heartbeat(ctx context.Context) error {
-	req := HeartbeatRequest{
+	req := HeartbeatRequest{SupportsPortCheck: true,
 		Name:         nodeName(a.cfg),
 		Running:      a.mgr.IsRunning(),
 		CertSHA256:   a.mgr.CertSHA256(),
@@ -91,6 +94,22 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	desired, err := a.post(ctx, "/api/node/heartbeat", req)
 	if err != nil {
 		return err
+	}
+	if probe := desired.PortCheck; probe != nil {
+		if err := a.mgr.CheckPort(probe.Port); err != nil {
+			probe.Error = err.Error()
+			var conflict *portcheck.Conflict
+			if errors.As(err, &conflict) {
+				probe.Alternative = conflict.Alternative
+			}
+		}
+		req.PortResult = probe
+		req.Usage = nil
+		req.Logs = nil
+		desired, err = a.post(ctx, "/api/node/heartbeat", req)
+		if err != nil {
+			return err
+		}
 	}
 	return a.applyIfChanged(ctx, desired)
 }
@@ -160,14 +179,14 @@ func (a *NodeAgent) post(ctx context.Context, path string, body any) (DesiredNod
 		return DesiredNodeConfig{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		a.cfg.Main.URL+path, bytes.NewReader(data))
+		strings.TrimRight(a.cfg.Main.URL, "/")+path, bytes.NewReader(data))
 	if err != nil {
 		return DesiredNodeConfig{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Node-Token", a.cfg.Main.Token)
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		return DesiredNodeConfig{}, err
 	}

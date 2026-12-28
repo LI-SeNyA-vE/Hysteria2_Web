@@ -38,9 +38,11 @@ type Config struct {
 	} `yaml:"main"`
 
 	Hy2 struct {
-		Port    int    `yaml:"port"`
-		TLSCert string `yaml:"tlsCert"`
-		TLSKey  string `yaml:"tlsKey"`
+		Port      int    `yaml:"port"`
+		StatsPort int    `yaml:"statsPort"`
+		SocksPort int    `yaml:"socksPort"`
+		TLSCert   string `yaml:"tlsCert"`
+		TLSKey    string `yaml:"tlsKey"`
 	} `yaml:"hy2"`
 }
 
@@ -49,11 +51,13 @@ type Config struct {
 func Load(path string) (*Config, error) {
 	c := &Config{
 		Role:     models.RoleMainNode1,
-		HTTPAddr: ":8080",
+		HTTPAddr: "127.0.0.1:8080",
 		DataDir:  "./data",
 		PublicIP: "127.0.0.1",
 	}
 	c.Hy2.Port = 443
+	c.Hy2.StatsPort = 9999
+	c.Hy2.SocksPort = 1080
 
 	if path != "" {
 		data, err := os.ReadFile(path)
@@ -66,7 +70,9 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
-	c.applyEnv()
+	if err := c.applyEnv(); err != nil {
+		return nil, err
+	}
 
 	if err := c.validate(); err != nil {
 		return nil, err
@@ -74,7 +80,7 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-func (c *Config) applyEnv() {
+func (c *Config) applyEnv() error {
 	if v := os.Getenv("PANEL_ROLE"); v != "" {
 		c.Role = v
 	}
@@ -102,9 +108,15 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("PANEL_NODE_TOKEN"); v != "" {
 		c.Main.Token = v
 	}
-	if v := os.Getenv("PANEL_HY2_PORT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			c.Hy2.Port = n
+	for key, field := range map[string]*int{
+		"PANEL_HY2_PORT": &c.Hy2.Port, "PANEL_STATS_PORT": &c.Hy2.StatsPort, "PANEL_SOCKS_PORT": &c.Hy2.SocksPort,
+	} {
+		if v := os.Getenv(key); v != "" {
+			n, err := strconv.ParseUint(v, 10, 16)
+			if err != nil || n == 0 {
+				return fmt.Errorf("%s: нужен порт от 1 до 65535", key)
+			}
+			*field = int(n)
 		}
 	}
 	if v := os.Getenv("PANEL_DEV"); v == "1" || v == "true" {
@@ -116,9 +128,17 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("PANEL_CASCADE_TARGET"); v != "" {
 		c.CascadeTarget = v
 	}
+	return nil
 }
 
 func (c *Config) validate() error {
+	if c.RunsHysteria() {
+		for _, port := range []int{c.Hy2.Port, c.Hy2.StatsPort, c.Hy2.SocksPort} {
+			if port < 1 || port > 65535 {
+				return fmt.Errorf("порт Hysteria должен быть от 1 до 65535")
+			}
+		}
+	}
 	if c.PublicURL != "" {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || !publicHost(u.Hostname()) ||

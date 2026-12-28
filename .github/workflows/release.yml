@@ -98,6 +98,13 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Generate checksums
+        working-directory: dist
+        run: |
+          for binary in panel-linux-amd64 panel-linux-arm64; do
+            sha256sum "$binary" > "$binary.sha256"
+          done
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -109,7 +116,7 @@ jobs:
             ## Установка
 
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}/install.sh | sudo bash
+            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/install.sh | sudo env PANEL_VERSION=${{ github.ref_name }} bash
             ```
 
             ## Бинари

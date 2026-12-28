@@ -21,13 +21,17 @@ const maxNodeLogLines = 500
 
 // Registry — серверная сторона протокола (работает на main).
 type Registry struct {
-	db       *db.DB
-	logsMu   sync.RWMutex
-	nodeLogs map[string][]string // имя ноды → последние строки логов
+	db           *db.DB
+	probeMu      sync.Mutex
+	probeID      uint64
+	probes       map[string]*pendingProbe
+	probeSupport map[string]bool
+	logsMu       sync.RWMutex
+	nodeLogs     map[string][]string // имя ноды → последние строки логов
 }
 
 func NewRegistry(d *db.DB) *Registry {
-	return &Registry{db: d, nodeLogs: make(map[string][]string)}
+	return &Registry{db: d, probes: make(map[string]*pendingProbe), probeSupport: make(map[string]bool), nodeLogs: make(map[string][]string)}
 }
 
 // Register создаёт/обновляет запись Server и возвращает DesiredNodeConfig.
@@ -118,7 +122,9 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 		}
 	}
 
-	return r.buildDesiredConfig(s.Role, s.Name), nil
+	desired := r.buildDesiredConfig(s.Role, s.Name)
+	desired.PortCheck = r.portProbe(req)
+	return desired, nil
 }
 
 // buildDesiredConfig формирует конфиг, который нода должна применить.

@@ -33,7 +33,7 @@ func (m *Manager) pollOnce() {
 		return
 	}
 
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:9999/traffic?clear=1", nil)
+	req, err := http.NewRequest(http.MethodGet, "http://"+m.statsAddr+"/traffic?clear=1", nil)
 	if err != nil {
 		return
 	}

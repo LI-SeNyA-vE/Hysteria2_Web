@@ -28,7 +28,7 @@ func (m *Manager) buildClientYAML(cc NodeCascadeClient) error {
 			PinSHA256: cc.PinSHA256, SNI: cc.SNI,
 			Insecure: true,
 		},
-		Socks5: socks5ListenYAML{Listen: "127.0.0.1:1080"},
+		Socks5: socks5ListenYAML{Listen: m.socksAddr},
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -66,6 +66,7 @@ func (m *Manager) buildServerYAMLFromConfig(transport *hyconfig.Transport, port 
 		m.tlsCertPath(),
 		m.tlsKeyPath(),
 		obfsPassword, masqURL, statsSecret, bwUp, bwDown, users, outbound)
+	cfg.TrafficStats.Listen = m.statsAddr
 	cfg.setTransport(transport)
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -95,6 +96,7 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 	secret, _ := m.db.GetSetting(models.SettingStatsSecret)
 	cfg := buildCfg(c.Port, m.tlsCertPath(), m.tlsKeyPath(),
 		c.ObfsPassword, c.MasqueradeURL, secret, c.BandwidthUp, c.BandwidthDown, userMap, outbound)
+	cfg.TrafficStats.Listen = m.statsAddr
 	cfg.setTransport(&c.Transport)
 
 	data, err := yaml.Marshal(cfg)
