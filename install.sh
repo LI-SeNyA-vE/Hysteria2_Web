@@ -151,9 +151,12 @@ echo "╚═══════════════════════�
 echo ""
 if [[ "$ROLE" == "main" || "$ROLE" == "main_node1" ]]; then
     echo "  Адрес и порты указаны выше и в $CONFIG_FILE. Для 127.0.0.1 используйте SSH-туннель."
-    echo "  Пароль admin показывается ОДИН РАЗ при первом старте:"
-    echo "  journalctl -u hysteria2-panel | grep Пароль"
-    echo ""
+    if ( : </dev/tty ) 2>/dev/null; then
+        "$BINARY" -config "$CONFIG_FILE" -init-admin-password </dev/tty ||
+            warn "Для настройки пароля выполните sudo $BINARY -config $CONFIG_FILE -init-admin-password"
+    else
+        info "Задайте пароль по SSH: sudo $BINARY -config $CONFIG_FILE -init-admin-password"
+    fi
 else
     echo "  Роль '$ROLE' — нода управляется главной панелью."
     echo "  Отдельного пароля нет. Нода появится в разделе «Серверы»"

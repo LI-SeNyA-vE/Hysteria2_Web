@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
+
 	"io"
 	"log"
 	"net"
@@ -30,6 +30,8 @@ func main() {
 	cfgPath := flag.String("config", "panel.yaml", "путь к файлу конфигурации")
 	prepare := flag.Bool("prepare-install", false, "проверить порты и вывести YAML для новой установки")
 	installVPN := flag.Bool("install-hysteria", false, "установить Hysteria без запуска служб")
+	resetPassword := flag.Bool("reset-admin-password", false, "сменить пароль администратора в терминале")
+	initPassword := flag.Bool("init-admin-password", false, "задать первый пароль администратора")
 	flag.Parse()
 
 	// Перехватываем log.Default() в кольцевой буфер (параллельно с os.Stderr).
@@ -41,6 +43,15 @@ func main() {
 		log.Fatalf("конфигурация: %v", err)
 	}
 
+	if *resetPassword || *initPassword {
+		if flag.NArg() != 0 || *installVPN || *prepare || (*resetPassword && *initPassword) {
+			log.Fatal("укажите только режим смены пароля и конфигурацию")
+		}
+		if err := resetAdminPassword(cfg, *initPassword); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *installVPN {
 		if cfg.RunsHysteria() {
 			if err := hysteria.New(cfg.DataDir, cfg.Hy2.Port, nil).Install(context.Background()); err != nil {
@@ -71,13 +82,13 @@ func main() {
 		if err != nil {
 			log.Fatalf("база данных: %v", err)
 		}
-		var firstRunPassword string
-		a, firstRunPassword, err = auth.Bootstrap(d, cfg.BootstrapNodeToken)
+		var needsPassword bool
+		a, needsPassword, err = auth.Bootstrap(d, cfg.BootstrapNodeToken)
 		if err != nil {
 			log.Fatalf("auth bootstrap: %v", err)
 		}
-		if firstRunPassword != "" {
-			printFirstRunBanner(cfg.HTTPAddr, firstRunPassword)
+		if needsPassword {
+			log.Print("Задайте пароль администратора командой panel -init-admin-password с конфигурацией Main")
 		}
 		reg = cluster.NewRegistry(d)
 	} else {
@@ -251,21 +262,4 @@ func registerSelf(d *db.DB, cfg *config.Config, mgr *hysteria.Manager) {
 		updates["hy2_version"] = hy2Ver
 	}
 	d.Model(&s).Updates(updates)
-}
-
-func printFirstRunBanner(addr, password string) {
-	host := addr
-	if host == "" || host[0] == ':' {
-		host = "localhost" + addr
-	}
-	fmt.Println()
-	fmt.Println("╔══════════════════════════════════════════╗")
-	fmt.Println("║      HYSTERIA2 PANEL — ПЕРВЫЙ ЗАПУСК     ║")
-	fmt.Println("╠══════════════════════════════════════════╣")
-	fmt.Printf("║  URL:      http://%s%-*s║\n", host, 22-len(host), "")
-	fmt.Printf("║  Пароль:   %-30s║\n", password)
-	fmt.Println("╚══════════════════════════════════════════╝")
-	fmt.Println()
-	fmt.Println("  Сохраните пароль — он показывается только один раз.")
-	fmt.Println()
 }

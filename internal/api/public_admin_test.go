@@ -16,10 +16,15 @@ func TestPublicAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, password, err := auth.Bootstrap(d, "")
+	a, _, err := auth.Bootstrap(d, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	const password = "initial test password"
+	if err := auth.ResetPassword(d, password, true); err != nil {
+		t.Fatal(err)
+	}
+
 	panel := NewServer(a, d, true, nil, nil, nil, "https://vpn.example.com")
 	handler := panel.PublicAdminHandler()
 	request := func(method, path, body, token string, want int) *httptest.ResponseRecorder {

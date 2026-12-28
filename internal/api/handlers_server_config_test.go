@@ -44,7 +44,12 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := a.IssueToken()
+	const password = "initial test password"
+	if err := auth.ResetPassword(d, password, true); err != nil {
+		t.Fatal(err)
+	}
+
+	token, err := a.Login(password)
 	if err != nil {
 		t.Fatal(err)
 	}

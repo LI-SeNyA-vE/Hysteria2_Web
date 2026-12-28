@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"hysteria2-web/internal/db"
 	"hysteria2-web/internal/models"
@@ -16,12 +19,10 @@ import (
 
 const tokenTTL = 7 * 24 * time.Hour
 
-// Auth хранит секреты сессий, загруженные из БД (main) или из конфига (node).
+// Auth читает данные входа из БД Main, чтобы сброс по SSH вступал в силу сразу.
 type Auth struct {
-	db           *db.DB
-	jwtSecret    []byte
-	passwordHash string
-	nodeToken    string // для роли node: токен берётся из конфига, не из БД
+	db        *db.DB
+	nodeToken string // для роли node: токен берётся из конфига, не из БД
 }
 
 // NewNodeAuth создаёт Auth для ноды — без БД, только с токеном для связи с main.
@@ -32,25 +33,24 @@ func NewNodeAuth(nodeToken string) *Auth {
 // Bootstrap загружает (или при первом запуске генерирует) секреты панели.
 // fixedNodeToken — если не пустой, используется вместо случайно сгенерированного
 // (удобно для Docker Compose, чтобы ноды знали токен заранее).
-// Возвращает сгенерированный пароль, если это был первый запуск, иначе "".
-func Bootstrap(d *db.DB, fixedNodeToken string) (*Auth, string, error) {
+// Второй результат сообщает, требуется ли первичная настройка через терминал.
+func Bootstrap(d *db.DB, fixedNodeToken string) (*Auth, bool, error) {
 	a := &Auth{db: d}
 
 	secret, err := d.GetSetting(models.SettingJWTSecret)
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
 	if secret == "" {
 		secret = randomHex(32)
 		if err := d.SetSetting(models.SettingJWTSecret, secret); err != nil {
-			return nil, "", err
+			return nil, false, err
 		}
 	}
-	a.jwtSecret = []byte(secret)
 
 	nodeToken, err := d.GetSetting(models.SettingNodeToken)
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
 	// fixedNodeToken (из PANEL_BOOTSTRAP_NODE_TOKEN) всегда имеет приоритет —
 	// нужно для Docker Compose, где ноды знают токен заранее.
@@ -61,29 +61,15 @@ func Bootstrap(d *db.DB, fixedNodeToken string) (*Auth, string, error) {
 		nodeToken = randomHex(24)
 	}
 	if err := d.SetSetting(models.SettingNodeToken, nodeToken); err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
 
 	hash, err := d.GetSetting(models.SettingAdminPasswordHash)
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
 
-	var plainPassword string
-	if hash == "" {
-		plainPassword = randomPassword(16)
-		h, err := bcrypt.GenerateFromPassword([]byte(plainPassword), bcrypt.DefaultCost)
-		if err != nil {
-			return nil, "", err
-		}
-		hash = string(h)
-		if err := d.SetSetting(models.SettingAdminPasswordHash, hash); err != nil {
-			return nil, "", err
-		}
-	}
-	a.passwordHash = hash
-
-	return a, plainPassword, nil
+	return a, hash == "", nil
 }
 
 // NodeToken возвращает токен для аутентификации нод.
@@ -95,27 +81,45 @@ func (a *Auth) NodeToken() (string, error) {
 	return a.db.GetSetting(models.SettingNodeToken)
 }
 
-// CheckPassword сверяет пароль с сохранённым bcrypt-хэшем.
-func (a *Auth) CheckPassword(password string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(a.passwordHash), []byte(password)) == nil
-}
+var (
+	ErrPassword = errors.New("неверный текущий пароль")
+	ErrLength   = errors.New("используйте минимум 15 символов и максимум 72 байта UTF-8")
+	ErrSame     = errors.New("новый пароль совпадает с текущим")
+	ErrChanged  = errors.New("пароль уже изменён, повторите вход")
+)
 
-// IssueToken выпускает HS256 JWT со сроком tokenTTL.
-func (a *Auth) IssueToken() (string, error) {
+// Read the signing key before checking the password. A concurrent reset then
+// invalidates even a login that started before the reset and finished after it.
+func (a *Auth) Login(password string) (string, error) {
+	secret, err := a.db.GetSetting(models.SettingJWTSecret)
+	if err != nil || secret == "" {
+		return "", errors.New("сессии недоступны")
+	}
+	hash, err := a.db.GetSetting(models.SettingAdminPasswordHash)
+	if err != nil {
+		return "", err
+	}
+	if hash == "" || len(password) > 72 || bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		return "", ErrPassword
+	}
 	claims := jwt.RegisteredClaims{
 		Subject:   "admin",
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(tokenTTL)),
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.jwtSecret)
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
 }
 
 // Verify проверяет подпись и срок токена.
 func (a *Auth) Verify(token string) error {
-	if len(a.jwtSecret) == 0 {
+	if a.db == nil {
 		return errors.New("сессии отключены для этой роли")
 	}
-	_, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return a.jwtSecret, nil },
+	secret, err := a.db.GetSetting(models.SettingJWTSecret)
+	if err != nil || secret == "" {
+		return errors.New("сессии недоступны")
+	}
+	_, err = jwt.Parse(token, func(*jwt.Token) (any, error) { return []byte(secret), nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(), jwt.WithSubject("admin"))
 	if err != nil {
 		return errors.New("невалидный токен")
@@ -129,13 +133,53 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-const passwordAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+func (a *Auth) ChangePassword(current, next string) error {
+	return setPassword(a.db, &current, next, false)
+}
 
-func randomPassword(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	for i := range b {
-		b[i] = passwordAlphabet[int(b[i])%len(passwordAlphabet)]
+// ResetPassword is only for the local terminal command.
+func ResetPassword(d *db.DB, next string, initialOnly bool) error {
+	return setPassword(d, nil, next, initialOnly)
+}
+
+func setPassword(d *db.DB, current *string, next string, initialOnly bool) error {
+	if utf8.RuneCountInString(next) < 15 || len(next) > 72 || !utf8.ValidString(next) {
+		return ErrLength
 	}
-	return string(b)
+	secret, err := d.GetSetting(models.SettingJWTSecret)
+	if err != nil || secret == "" {
+		return errors.New("база панели ещё не инициализирована")
+	}
+	hash, err := d.GetSetting(models.SettingAdminPasswordHash)
+	if err != nil {
+		return err
+	}
+	if initialOnly && hash != "" {
+		return ErrChanged
+	}
+	if current != nil {
+		if len(*current) > 72 || bcrypt.CompareHashAndPassword([]byte(hash), []byte(*current)) != nil {
+			return ErrPassword
+		}
+		if *current == next {
+			return ErrSame
+		}
+	} else if hash != "" && bcrypt.CompareHashAndPassword([]byte(hash), []byte(next)) == nil {
+		return ErrSame
+	}
+	encoded, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	// Compare-and-swap also serializes password changes across CLI and web processes.
+	return d.Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.Setting{}).Where("key = ? AND value = ?", models.SettingJWTSecret, secret).Update("value", randomHex(32))
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrChanged
+		}
+		return tx.Save(&models.Setting{Key: models.SettingAdminPasswordHash, Value: string(encoded)}).Error
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"time"
 
@@ -39,17 +40,9 @@ type DB struct {
 // Если dsn пустой — используется SQLite в dataDir/panel.db.
 // Если dsn непустой — используется PostgreSQL.
 func Open(dsn, dataDir string) (*DB, error) {
-	var dialector gorm.Dialector
-	if dsn == "" {
-		dialector = sqlite.Open(filepath.Join(dataDir, "panel.db"))
-	} else {
-		dialector = postgres.Open(dsn)
-	}
-	g, err := gorm.Open(dialector, &gorm.Config{
-		Logger: silentNotFoundLogger{logger.Default.LogMode(logger.Error)},
-	})
+	g, err := connect(dsn, filepath.Join(dataDir, "panel.db"))
 	if err != nil {
-		return nil, fmt.Errorf("подключение к БД: %w", err)
+		return nil, err
 	}
 	if err := g.AutoMigrate(
 		&models.Server{},
@@ -119,4 +112,33 @@ func (d *DB) GetSettingOrDefault(key, def string) (string, error) {
 		return def, nil
 	}
 	return v, nil
+}
+
+// OpenExisting skips migrations and seeding during an administrative reset.
+func OpenExisting(dsn, dataDir string) (*DB, error) {
+	path, err := filepath.Abs(filepath.Join(dataDir, "panel.db"))
+	if err != nil {
+		return nil, err
+	}
+	g, err := connect(dsn, (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw"}).String())
+	if err != nil {
+		return nil, err
+	}
+	return &DB{g}, nil
+}
+
+func connect(dsn, sqlitePath string) (*gorm.DB, error) {
+	var dialector gorm.Dialector
+	if dsn == "" {
+		dialector = sqlite.Open(sqlitePath)
+	} else {
+		dialector = postgres.Open(dsn)
+	}
+	g, err := gorm.Open(dialector, &gorm.Config{
+		Logger: silentNotFoundLogger{logger.Default.LogMode(logger.Error)},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("подключение к БД: %w", err)
+	}
+	return g, nil
 }

@@ -62,6 +62,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 	// Защищённые маршруты (JWT).
 	r.Group(func(r chi.Router) {
 		r.Use(jwtMiddleware(s.auth))
+		r.Put("/api/password", limitLogin(s.handleChangePassword))
 
 		r.Get("/api/users", s.handleListUsers)
 		r.Get("/api/users/{id}/connection", s.handleGetUserConnection)
