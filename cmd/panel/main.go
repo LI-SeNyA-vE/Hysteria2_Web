@@ -187,6 +187,9 @@ func main() {
 		}()
 	}
 
+	if reg != nil {
+		go reg.RunProxies(ctx, mgr)
+	}
 	panel := api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf, cfg.SubscriptionOrigin())
 	srv := &http.Server{
 		Addr:         cfg.HTTPAddr,

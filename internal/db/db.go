@@ -51,6 +51,7 @@ func Open(dsn, dataDir string) (*DB, error) {
 		&models.NodeInvite{},
 		&models.User{},
 		&models.Subscription{},
+		&models.AppProxy{},
 		&models.Setting{},
 	); err != nil {
 		return nil, fmt.Errorf("миграция: %w", err)

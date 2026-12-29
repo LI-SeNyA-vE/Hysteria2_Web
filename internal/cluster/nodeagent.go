@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"hysteria2-web/internal/appproxy"
 	"hysteria2-web/internal/config"
 	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/portcheck"
@@ -20,6 +21,7 @@ import (
 
 // NodeAgent работает на ноде: регистрируется на main и держит heartbeat-цикл.
 type NodeAgent struct {
+	proxies             *appproxy.Manager
 	cfg                 *config.Config
 	mgr                 *hysteria.Manager
 	statsSecret         string
@@ -36,6 +38,9 @@ func NewNodeAgent(cfg *config.Config, mgr *hysteria.Manager) *NodeAgent {
 
 // Run запускает регистрацию и бесконечный heartbeat (отменяется через ctx).
 func (a *NodeAgent) Run(ctx context.Context) {
+	if strings.HasPrefix(a.cfg.Main.URL, "https://") && strings.HasPrefix(a.cfg.Main.Token, "node_") {
+		a.proxies = appproxy.New(ctx, nil)
+	}
 	// Первая регистрация — повторяем до успеха
 	for {
 		if err := a.register(ctx); err != nil {
@@ -98,6 +103,10 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		Hy2Version:   a.mgr.InstalledVersion(),
 		Hy2Port:      a.lastPort,
 	}
+	if a.proxies != nil {
+		req.SupportsProxies = true
+		req.ProxyReports = a.proxies.Reports()
+	}
 	if a.cfg.Role == "node1" && req.Running {
 		for name, v := range a.mgr.ReadTraffic(a.statsSecret) {
 			req.Usage[name] = UsageStat(v)
@@ -122,6 +131,9 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+	}
+	if a.proxies != nil {
+		a.proxies.Apply(desired.Proxies)
 	}
 	return a.applyIfChanged(ctx, desired)
 }

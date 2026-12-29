@@ -64,6 +64,11 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Use(jwtMiddleware(s.auth))
 		r.Put("/api/password", limitLogin(s.handleChangePassword))
 
+		r.Get("/api/proxies", s.listProxies)
+		r.Post("/api/proxies", s.createProxy)
+		r.Get("/api/proxies/{id}/access", s.proxyAccess)
+		r.Patch("/api/proxies/{id}", s.changeProxy)
+		r.Delete("/api/proxies/{id}", s.changeProxy)
 		r.Get("/api/users", s.handleListUsers)
 		r.Get("/api/users/{id}/connection", s.handleGetUserConnection)
 		r.Post("/api/users", s.handleCreateUser)

@@ -110,6 +110,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	updates := map[string]any{
 		"last_seen_at":      &now,
 		"hy2_running":       req.Running,
+		"supports_proxies":  req.SupportsProxies && req.KeyHash != "",
 		"supports_routes":   req.SupportsRoutes,
 		"supports_profiles": req.SupportsProfiles,
 	}
@@ -152,6 +153,10 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 
 	desired := r.buildDesiredConfig(s.Role, s.Name)
 	desired.PortCheck = r.portProbe(req)
+	if req.SupportsProxies && req.KeyHash != "" && s.Name != "main" {
+		r.saveReports(s.ID, req.ProxyReports)
+		desired.Proxies = r.proxyList(s.ID)
+	}
 	return desired, nil
 }
 

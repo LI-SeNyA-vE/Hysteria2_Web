@@ -25,6 +25,7 @@ type NodeInvite struct {
 
 // Server — узел сети (сама панель либо зарегистрировавшаяся нода).
 type Server struct {
+	SupportsProxies  bool
 	SupportsRoutes   bool
 	SupportsProfiles bool
 	NodeTLSName      string `gorm:"column:node_tls_name" json:"-"`
