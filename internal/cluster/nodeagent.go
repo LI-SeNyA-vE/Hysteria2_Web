@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -21,6 +23,8 @@ import (
 
 // NodeAgent работает на ноде: регистрируется на main и держит heartbeat-цикл.
 type NodeAgent struct {
+	peer                netip.Addr
+	results             chan ProxyCheck
 	proxies             *appproxy.Manager
 	cfg                 *config.Config
 	mgr                 *hysteria.Manager
@@ -32,15 +36,16 @@ type NodeAgent struct {
 	tlsDomain, tlsError string
 }
 
-func NewNodeAgent(cfg *config.Config, mgr *hysteria.Manager) *NodeAgent {
-	return &NodeAgent{cfg: cfg, mgr: mgr}
+func NewNodeAgent(cfg *config.Config, mgr *hysteria.Manager, proxies *appproxy.Manager) *NodeAgent {
+	if !strings.HasPrefix(cfg.Main.URL, "https://") || !strings.HasPrefix(cfg.Main.Token, "node_") {
+		proxies = nil
+	}
+	return &NodeAgent{cfg: cfg, mgr: mgr, proxies: proxies}
 }
 
 // Run запускает регистрацию и бесконечный heartbeat (отменяется через ctx).
 func (a *NodeAgent) Run(ctx context.Context) {
-	if strings.HasPrefix(a.cfg.Main.URL, "https://") && strings.HasPrefix(a.cfg.Main.Token, "node_") {
-		a.proxies = appproxy.New(ctx, nil)
-	}
+
 	// Первая регистрация — повторяем до успеха
 	for {
 		if err := a.register(ctx); err != nil {
@@ -105,6 +110,13 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	}
 	if a.proxies != nil {
 		req.SupportsProxies = true
+		if a.results == nil {
+			a.results = make(chan ProxyCheck, 4)
+		}
+		req.SupportsChecks = true
+		for len(a.results) > 0 && len(req.MainResults) < 4 {
+			req.MainResults = append(req.MainResults, <-a.results)
+		}
 		req.ProxyReports = a.proxies.Reports()
 	}
 	if a.cfg.Role == "node1" && req.Running {
@@ -134,6 +146,17 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	}
 	if a.proxies != nil {
 		a.proxies.Apply(desired.Proxies)
+		if ip := a.peer; ip.IsValid() && len(desired.MainChecks) <= 4 {
+			for _, c := range desired.MainChecks {
+				go func() {
+					c.OK = checkTCP(ctx, ip, c.Port)
+					select {
+					case a.results <- c:
+					default:
+					}
+				}()
+			}
+		}
 	}
 	return a.applyIfChanged(ctx, desired)
 }
@@ -208,6 +231,15 @@ func (a *NodeAgent) post(ctx context.Context, path string, body any) (DesiredNod
 		strings.TrimRight(a.cfg.Main.URL, "/")+path, bytes.NewReader(data))
 	if err != nil {
 		return DesiredNodeConfig{}, err
+	}
+	a.peer = netip.Addr{}
+	if a.proxies != nil && req.URL.Scheme == "https" && http.DefaultTransport != nil {
+		// A CONNECT proxy is not the Main machine. Skip probes in that case.
+		if proxy, err := http.ProxyFromEnvironment(req); err == nil && proxy == nil {
+			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+				GotConn: func(info httptrace.GotConnInfo) { a.peer = peerIP(info.Conn.RemoteAddr().String()) },
+			}))
+		}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Node-Token", a.cfg.Main.Token)

@@ -2,12 +2,10 @@ package cluster
 
 import (
 	"context"
-	"crypto/tls"
 	"time"
 
 	"gorm.io/gorm"
 	"hysteria2-web/internal/appproxy"
-	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
 
@@ -33,22 +31,22 @@ func (r *Registry) saveReports(server uint, reports []appproxy.Report) {
 		default:
 			continue
 		}
+		switch v.Firewall {
+		case "ufw", "firewalld", "manual", "ambiguous", "existing", "inactive", "pending", "error":
+		default:
+			v.Firewall = ""
+		}
 		if v.Alternative < 1024 || v.Alternative > 65535 || v.State != "busy" {
 			v.Alternative = 0
 		}
 		r.db.Model(&models.AppProxy{}).Where("id=? AND server_id=? AND port=?", v.ID, server, v.Port).Updates(map[string]any{
-			"used":  gorm.Expr("CASE WHEN used < ? THEN ? ELSE used END", v.Used, v.Used),
-			"state": v.State, "alternative": v.Alternative, "reported": time.Now(),
+			"used":     gorm.Expr("CASE WHEN used < ? THEN ? ELSE used END", v.Used, v.Used),
+			"firewall": v.Firewall, "state": v.State, "alternative": v.Alternative, "reported": time.Now(),
 		})
 	}
 }
 
-func (r *Registry) RunProxies(ctx context.Context, mgr *hysteria.Manager) {
-	var cert func() (*tls.Certificate, error)
-	if mgr != nil {
-		cert = mgr.LoadManagedTLSCertificate
-	}
-	m := appproxy.New(ctx, cert)
+func (r *Registry) RunProxies(ctx context.Context, m *appproxy.Manager) {
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	for {

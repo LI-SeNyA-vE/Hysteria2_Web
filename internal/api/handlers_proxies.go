@@ -80,6 +80,7 @@ func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		AutoFirewall        *bool
 		Name, Kind          string
 		ServerID            uint
 		Port, Days, LimitGB int
@@ -101,7 +102,7 @@ func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Проверьте адрес сервера. Для HTTPS нужен Main с доверенным сертификатом на домен")
 		return
 	}
-	p := models.AppProxy{Name: strings.TrimSpace(in.Name), ServerID: node.ID, Port: in.Port, Kind: in.Kind, Enabled: true, State: "pending", Limit: int64(in.LimitGB) << 30}
+	p := models.AppProxy{AutoFirewall: in.AutoFirewall == nil || *in.AutoFirewall, Name: strings.TrimSpace(in.Name), ServerID: node.ID, Port: in.Port, Kind: in.Kind, Enabled: true, State: "pending", Limit: int64(in.LimitGB) << 30}
 	switch p.Kind {
 	case "mtproto":
 		domain := "telegram.org"
@@ -184,18 +185,21 @@ func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
 		err = s.db.Delete(&p).Error
 	} else {
 		var in struct {
-			Enabled *bool
-			Port    int
+			AutoFirewall *bool
+			Enabled      *bool
+			Port         int
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil {
 			writeErr(w, 400, "Неверный запрос")
 			return
 		}
-		updates := map[string]any{"state": "pending", "alternative": 0, "reported": nil}
+		updates := map[string]any{"state": "pending", "alternative": 0, "reported": nil, "firewall": "", "checked": nil, "reachable": false}
 		switch {
-		case in.Enabled != nil && in.Port == 0:
+		case in.AutoFirewall != nil && in.Enabled == nil && in.Port == 0:
+			updates["auto_firewall"] = *in.AutoFirewall
+		case in.AutoFirewall == nil && in.Enabled != nil && in.Port == 0:
 			updates["enabled"] = *in.Enabled
-		case in.Enabled == nil && p.State == "busy" && in.Port >= 1024 && in.Port <= 65535:
+		case in.AutoFirewall == nil && in.Enabled == nil && (p.State == "busy" || !p.Enabled) && in.Port >= 1024 && in.Port <= 65535:
 			updates["port"] = in.Port
 		default:
 			writeErr(w, 400, "Проверьте параметры прокси")

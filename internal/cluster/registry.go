@@ -156,6 +156,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	if req.SupportsProxies && req.KeyHash != "" && s.Name != "main" {
 		r.saveReports(s.ID, req.ProxyReports)
 		desired.Proxies = r.proxyList(s.ID)
+		r.proxyChecks(s, req, &desired)
 	}
 	return desired, nil
 }

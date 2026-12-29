@@ -33,6 +33,9 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	Remote            string               `json:"-"`
+	SupportsChecks    bool                 `json:"supportsChecks,omitempty"`
+	MainResults       []ProxyCheck         `json:"mainResults,omitempty"`
 	SupportsProxies   bool                 `json:"supportsProxies,omitempty"`
 	ProxyReports      []appproxy.Report    `json:"proxyReports,omitempty"`
 	TLS               *hysteria.ACMEStatus `json:"tls,omitempty"`
@@ -70,6 +73,7 @@ type CascadeClientConfig = hyconfig.CascadeClientConfig
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.
 // Version меняется только при изменении контента — нода применяет только при version != lastApplied.
 type DesiredNodeConfig struct {
+	MainChecks          []ProxyCheck         `json:"mainChecks,omitempty"`
 	Proxies             []models.AppProxy    `json:"proxies,omitempty"`
 	TLSDomain           string               `json:"tlsDomain,omitempty"`
 	PortCheck           *PortProbe           `json:"portCheck,omitempty"`

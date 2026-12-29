@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
-
 	"io"
 	"log"
 	"net"
@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"hysteria2-web/internal/api"
+	"hysteria2-web/internal/appproxy"
 	"hysteria2-web/internal/auth"
 	"hysteria2-web/internal/cluster"
 	"hysteria2-web/internal/config"
@@ -141,8 +142,15 @@ func main() {
 	}
 
 	// Для нод (без БД): NodeAgent регистрируется на main и применяет DesiredNodeConfig.
+	var proxyCert func() (*tls.Certificate, error)
+	if reg != nil && mgr != nil {
+		proxyCert = mgr.LoadManagedTLSCertificate
+	}
+	proxies := appproxy.New(ctx, proxyCert)
+	firewallDone := make(chan struct{})
+	go func() { defer close(firewallDone); proxies.RunFirewall(cfg.DataDir, cfg.Firewall == "off") }()
 	if cfg.IsNode() && mgr != nil {
-		agent := cluster.NewNodeAgent(cfg, mgr)
+		agent := cluster.NewNodeAgent(cfg, mgr, proxies)
 		go agent.Run(ctx)
 	}
 
@@ -188,7 +196,7 @@ func main() {
 	}
 
 	if reg != nil {
-		go reg.RunProxies(ctx, mgr)
+		go reg.RunProxies(ctx, proxies)
 	}
 	panel := api.NewServer(a, d, cfg.Dev, mgr, reg, panelBuf, cfg.SubscriptionOrigin())
 	srv := &http.Server{
@@ -234,6 +242,11 @@ func main() {
 	}
 	if err := srv.Shutdown(shutCtx); err != nil {
 		log.Printf("принудительное завершение: %v", err)
+	}
+	select {
+	case <-firewallDone:
+	case <-time.After(25 * time.Second):
+		log.Print("Очистка правил прокси продолжится при следующем запуске")
 	}
 }
 

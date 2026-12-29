@@ -4,6 +4,11 @@ import "time"
 
 // AppProxy is independent of VPN users and their credentials.
 type AppProxy struct {
+	AutoFirewall bool       `json:"autoFirewall" gorm:"default:false"`
+	Firewall     string     `json:"firewall,omitempty"`
+	Checked      *time.Time `json:"checked,omitempty"`
+	Reachable    bool       `json:"reachable"`
+
 	ID          uint       `json:"id" gorm:"primaryKey"`
 	ServerID    uint       `json:"serverId" gorm:"uniqueIndex:proxy_listener"`
 	Port        int        `json:"port" gorm:"uniqueIndex:proxy_listener"`

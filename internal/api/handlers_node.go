@@ -52,6 +52,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.KeyHash = requestNodeHash(r)
+	req.Remote = r.RemoteAddr
 	desired, err := s.registry.Heartbeat(req)
 	if errors.Is(err, cluster.ErrNodeKey) {
 		writeErr(w, 403, "Неверный ключ или имя ноды")

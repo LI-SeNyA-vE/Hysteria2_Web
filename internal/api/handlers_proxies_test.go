@@ -57,6 +57,9 @@ func TestProxyLifecycle(t *testing.T) {
 	if len(a) != 1 || len(b) != 1 || a[0].ID == b[0].ID || a[0].Secret == "" || a[0].Secret == b[0].Secret {
 		t.Fatal("node isolation")
 	}
+	if !a[0].AutoFirewall {
+		t.Fatal("automatic firewall not enabled by default")
+	}
 	id := a[0].ID
 	path := fmt.Sprintf("/%d", id)
 	call("GET", path+"/access", "", 409)
@@ -74,7 +77,12 @@ func TestProxyLifecycle(t *testing.T) {
 	if len(beat("a")) != 0 {
 		t.Fatal("still enabled")
 	}
+	call("PATCH", path, `{"port":1089}`, 204)
+	call("PATCH", path, `{"autoFirewall":false}`, 204)
 	call("PATCH", path, `{"enabled":true}`, 204)
+	if changed := beat("a"); len(changed) != 1 || changed[0].Port != 1089 || changed[0].AutoFirewall {
+		t.Fatal("manual mode or port lost")
+	}
 	if len(beat("a")) != 1 {
 		t.Fatal("missing proxy")
 	}

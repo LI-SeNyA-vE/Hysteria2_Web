@@ -16,6 +16,7 @@ import (
 
 // Config — конфигурация одного экземпляра панели.
 type Config struct {
+	Firewall                 string `yaml:"firewall,omitempty"`
 	Role                     string `yaml:"role"`
 	HTTPAddr                 string `yaml:"httpAddr"`
 	DataDir                  string `yaml:"dataDir"`
@@ -82,6 +83,12 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) applyEnv() error {
+	if v := os.Getenv("PANEL_FIREWALL"); v != "" {
+		c.Firewall = v
+	}
+	if c.Firewall != "" && c.Firewall != "auto" && c.Firewall != "off" {
+		return fmt.Errorf("PANEL_FIREWALL должен быть auto или off")
+	}
 	if v := os.Getenv("PANEL_ROLE"); v != "" {
 		c.Role = v
 	}

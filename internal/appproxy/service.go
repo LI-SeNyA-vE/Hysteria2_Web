@@ -17,6 +17,7 @@ import (
 )
 
 type Report struct {
+	Firewall    string `json:"firewall,omitempty"`
 	ID          uint   `json:"id"`
 	Port        int    `json:"port"`
 	Used        int64  `json:"used"`
@@ -24,13 +25,15 @@ type Report struct {
 	Alternative int    `json:"alternative,omitempty"`
 }
 type Manager struct {
-	ctx   context.Context
-	mu    sync.Mutex
-	tasks map[uint]*task
-	lease time.Time
-	cert  func() (*tls.Certificate, error)
+	firewallOff bool
+	ctx         context.Context
+	mu          sync.Mutex
+	tasks       map[uint]*task
+	lease       time.Time
+	cert        func() (*tls.Certificate, error)
 }
 type task struct {
+	firewall    string
 	cfg         models.AppProxy
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -88,7 +91,13 @@ func (m *Manager) Reports() []Report {
 	defer m.mu.Unlock()
 	out := make([]Report, 0, len(m.tasks))
 	for id, t := range m.tasks {
-		out = append(out, Report{ID: id, Port: t.cfg.Port, Used: t.used.Load(), State: t.state, Alternative: t.alternative})
+		state := t.firewall
+		if !t.cfg.AutoFirewall || m.firewallOff {
+			state = "manual"
+		} else if state == "" {
+			state = "pending"
+		}
+		out = append(out, Report{Firewall: state, ID: id, Port: t.cfg.Port, Used: t.used.Load(), State: t.state, Alternative: t.alternative})
 	}
 	return out
 }
@@ -107,6 +116,10 @@ func (m *Manager) Apply(list []models.AppProxy) {
 	}
 	for id, t := range m.tasks {
 		p, ok := next[id]
+		if ok && t.cfg.AutoFirewall != p.AutoFirewall {
+			t.cfg.AutoFirewall = p.AutoFirewall
+			t.firewall = ""
+		}
 		if !ok || (t.state == "running" && t.ctx.Err() != nil) || !p.Enabled || p.Port != t.cfg.Port || p.Secret != t.cfg.Secret || p.Kind != t.cfg.Kind || t.state == "offline" || t.state == "busy" || t.state == "error" {
 			t.stop("disabled")
 			delete(m.tasks, id)
