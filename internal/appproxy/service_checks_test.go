@@ -280,6 +280,51 @@ func TestVPNRouteChecksShareProbesAndFollowAppliedPaths(t *testing.T) {
 	}
 }
 
+func TestVPNRouteFailureEvictsOnlyAffectedPath(t *testing.T) {
+	now := time.Now()
+	m := &Manager{ctx: t.Context()}
+	cfg := hyconfig.ServiceRoute{RouteID: 4, ExitID: 3, Endpoint: "127.0.0.1:31001"}
+	active := cfg
+	m.SetServiceRoutes(func() []hyconfig.ServiceRoute {
+		return []hyconfig.ServiceRoute{{RouteID: 1}, active, {RouteID: 5, ExitID: 3, Endpoint: "127.0.0.1:31002"}}
+	})
+	var calls atomic.Int32
+	measure := func(_ context.Context, p probePath, _ bool) ServiceResults {
+		calls.Add(1)
+		if p.exit != 0 && p.endpoint == "" {
+			t.Error("attempted to check a broken tunnel directly")
+		}
+		return ServiceResults{CheckedAt: now, Telegram: 10}
+	}
+	m.scheduleChecks(7, now, measure)
+	waitChecks(t, m)
+	if len(m.RouteReports()) != 3 || calls.Load() != 3 {
+		t.Fatal("expected three measured routes")
+	}
+	active.Endpoint, active.TunnelState = "", hyconfig.TunnelFailed
+	got := m.RouteReports()
+	if len(got) != 3 || got[0].Services == nil || got[2].Services == nil ||
+		got[1] != (RouteReport{RouteID: 4, ExitID: 3, TunnelState: hyconfig.TunnelFailed}) {
+		t.Fatalf("incorrect tunnel failure: %+v", got)
+	}
+	active = cfg
+	if len(m.RouteReports()) != 2 {
+		t.Fatal("reused old success after a fast reconnect on the same address")
+	}
+	active.Endpoint, active.TunnelState = "", hyconfig.TunnelConnecting
+	m.scheduleChecks(7, now, measure)
+	waitChecks(t, m)
+	if got = m.RouteReports(); len(got) != 3 || got[1].TunnelState != hyconfig.TunnelConnecting || calls.Load() != 3 {
+		t.Fatal("a pending tunnel should not be probed")
+	}
+	active = cfg
+	m.scheduleChecks(7, now, measure)
+	waitChecks(t, m)
+	if got = m.RouteReports(); len(got) != 3 || got[1].Services == nil || got[1].TunnelState != "" || calls.Load() != 4 {
+		t.Fatal("recovery requires a new measurement of only the affected route")
+	}
+}
+
 func TestTelegramAvailabilityTracksEachDC(t *testing.T) {
 	base := ServiceResults{Telegram: 14, TelegramDCs: []int{9, 14, 11, 0, 7}}
 	same := ServiceResults{Telegram: 20, TelegramDCs: []int{1, 20, 2, 0, 80}}

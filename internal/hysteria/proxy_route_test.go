@@ -69,7 +69,7 @@ func TestProxyRouteClients(t *testing.T) {
 	}
 	m.socksAddr = busy.Addr().String()
 	s := newClientSupervisor(m.binaryPath(), m.clientYAMLPath(), m.socksAddr, m.logBuf)
-	if err := s.startProcess(exec.Command(m.binaryPath())); !errors.Is(err, syscall.EADDRINUSE) || s.socksReady.Load() {
+	if err := s.startProcess(exec.Command(m.binaryPath())); !errors.Is(err, syscall.EADDRINUSE) || s.socksState.Load() == socksReady {
 		t.Fatal("occupied port treated as available", err)
 	}
 	busy.Close()

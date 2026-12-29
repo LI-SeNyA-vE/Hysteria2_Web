@@ -61,16 +61,18 @@ export function Servers() {
   const isEmpty = servers.length === 0
   const [connectOpen, setConnectOpen] = useState(isEmpty)
   const [params, setParams] = useSearchParams()
-  const detailServer = servers.find(s => s.id === Number(params.get('server'))) ?? null
+  const selected = servers.find(s => s.id === Number(params.get('server'))) ?? null
+  const showLogs = params.get('tab') === 'logs'
+  const detailServer = showLogs ? null : selected
   const proxyPort = params.get('tab') === 'proxies' ? Number(params.get('port')) || 0 : undefined
-  const [logsServer, setLogsServer] = useState<ServerType | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
 
-  function selectServer(id?: number) {
+  function selectServer(id?: number, tab?: 'logs') {
     const next = new URLSearchParams(params)
     if (id) next.set('server', String(id))
     else next.delete('server')
-    next.delete('tab')
+    if (tab) next.set('tab', tab)
+    else next.delete('tab')
     next.delete('port')
     setParams(next, { replace: true })
   }
@@ -198,13 +200,13 @@ export function Servers() {
         server={detailServer}
         initialProxyPort={proxyPort}
         onClose={() => selectServer()}
-        onOpenLogs={s => { selectServer(); setLogsServer(s) }}
+        onOpenLogs={s => selectServer(s.id, 'logs')}
         onRenamed={() => {
           qc.invalidateQueries({ queryKey: ['servers'] })
           qc.invalidateQueries({ queryKey: ['vpn-routes'] })
         }}
       />
-      <ServerLogsDialog server={logsServer} onClose={() => setLogsServer(null)} />
+      <ServerLogsDialog server={showLogs ? selected : null} onClose={() => selectServer()} />
     </div>
   )
 }

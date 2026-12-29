@@ -63,7 +63,10 @@ func (s *Server) attachRouteChecks(servers []serverDTO, now time.Time) {
 			} else if path, ok := paths[report.RouteID]; !ok || !srv.SupportsRoutes || path.EntryID != srv.ID || path.ExitID != report.ExitID {
 				continue
 			}
-			srv.RouteChecks = append(srv.RouteChecks, routeCheckDTO{RouteID: report.RouteID, ExitID: report.ExitID, Services: report.Services})
+			srv.RouteChecks = append(srv.RouteChecks, routeCheckDTO{
+				RouteID: report.RouteID, ExitID: report.ExitID,
+				TunnelState: report.TunnelState, Services: report.Services,
+			})
 		}
 	}
 }

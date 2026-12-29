@@ -108,7 +108,7 @@ const entry = {
 }
 
 test('only the exact entry, route and exit can supply measurements, even on shared paths', () => {
-  const youtube = (routeId, exitId) => routeReadings(entry, exitId ? exit : undefined, { ...path, routeId, exitId }, now)?.summary[2][1]
+  const youtube = (routeId, exitId) => routeReadings(entry, exitId ? exit : undefined, { ...path, routeId, exitId }, now)?.checks?.summary[2][1]
   assert.equal(youtube(0, 9), 22)
   assert.equal(youtube(8, 9), 0)
   assert.equal(youtube(12, 0), 61)
@@ -120,7 +120,7 @@ test('only the exact entry, route and exit can supply measurements, even on shar
 })
 
 test('unavailable servers and stale reports cannot supply route results', () => {
-  for (const change of [{ connectionStatus: 'offline' }, { hy2Running: false }]) {
+  for (const change of [{ connectionStatus: 'offline' }, { connectionStatus: 'delayed' }, { hy2Running: false }]) {
     assert.equal(routeReadings({ ...entry, ...change }, exit, path, now), undefined)
     assert.equal(routeReadings(entry, { ...exit, ...change }, path, now), undefined)
   }
@@ -128,4 +128,42 @@ test('unavailable servers and stale reports cannot supply route results', () => 
   assert.equal(routeReadings(entry, { ...exit, exitReady: false }, path, now), undefined)
   assert.equal(routeReadings({ ...entry, routeChecks: undefined }, exit, path, now), undefined)
   assert.equal(routeReadings(entry, exit, path, now + 180001), undefined)
+})
+
+test('a single fresh service response confirms the path, including partial and legacy readings', () => {
+  const silent = { ...sample, lenta: 0, rambler: 0, youtube: 0, chatgpt: 0, gemini: 0, github: 0,
+    telegram: 0, telegramDCs: [0, 0, 0, 0, 0] }
+  for (const routeId of [0, 8]) {
+    const state = changes => routeReadings({
+      ...entry, routeChecks: [{ routeId, exitId: 9, services: { ...silent, ...changes } }],
+    }, exit, { ...path, routeId }, now)?.state
+    assert.equal(state({}), 'unanswered')
+    assert.equal(state({ github: 1 }), 'working')
+    assert.equal(state({ lenta: 21 }), 'working')
+    assert.equal(state({ rambler: 30, lenta: undefined }), 'working')
+    assert.equal(state({ telegramDCs: [0, 0, 17, 0, 0] }), 'working')
+    assert.equal(state({ telegramDCs: undefined, telegram: 12 }), 'working')
+    assert.equal(state({ telegramDCs: undefined }), 'unknown')
+    assert.equal(state({ github: undefined }), 'unknown')
+    assert.equal(state({ chatgpt: -1 }), 'unknown')
+    assert.equal(state({ checkedAt: 'bad' }), undefined)
+  }
+  assert.equal(routeReadings(entry, undefined, { ...path, routeId: 12, exitId: 0 }, now).state, 'working')
+})
+
+test('tunnel status supersedes previous results only for the matching active cascade', () => {
+  for (const routeId of [0, 8]) {
+    const route = { ...path, routeId }
+    for (const tunnelState of ['failed', 'connecting']) {
+      const report = { routeId, exitId: 9, tunnelState }
+      const server = { ...entry, routeChecks: [report] }
+      assert.deepEqual(routeReadings(server, exit, route, now), { state: tunnelState })
+      assert.deepEqual(routeReadings({ ...entry, routeChecks: [{ ...report, services: sample }] }, exit, route, now), { state: tunnelState })
+      assert.equal(routeReadings(server, exit, { ...route, routeId: routeId ? 0 : 8 }, now), undefined)
+      assert.equal(routeReadings(server, { ...exit, id: 11 }, { ...route, exitId: 11 }, now), undefined)
+      assert.equal(routeReadings({ ...server, connectionStatus: 'offline' }, exit, route, now), undefined)
+      assert.equal(routeReadings(server, { ...exit, connectionStatus: 'delayed' }, route, now), undefined)
+      assert.equal(routeReadings({ ...entry, routeChecks: [{ ...report, exitId: 0 }] }, undefined, { ...route, exitId: 0 }, now), undefined)
+    }
+  }
 })

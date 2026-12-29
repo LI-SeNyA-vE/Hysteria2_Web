@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"hysteria2-web/internal/appproxy"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -16,7 +17,12 @@ type serviceCache struct {
 	round    atomic.Int64
 	mu       sync.RWMutex
 	byServer map[uint]map[uint]serviceSample
-	routes   map[uint][]appproxy.RouteReport
+	routes   map[uint]routeBatch
+}
+
+type routeBatch struct {
+	received time.Time
+	reports  []appproxy.RouteReport
 }
 
 // Keep only the latest authenticated snapshot, including an empty one from
@@ -26,10 +32,24 @@ func (c *serviceCache) storeRoutes(server uint, reports []appproxy.RouteReport, 
 	seen := make(map[uint]bool)
 	round := c.round.Load()
 	for _, report := range reports {
-		if report.ServiceRound != round || report.Services == nil || seen[report.RouteID] {
+		if seen[report.RouteID] {
 			continue
 		}
-		if report.Services = report.Services.ForRoute(now); report.Services == nil {
+		switch report.TunnelState {
+		case hyconfig.TunnelConnecting, hyconfig.TunnelFailed:
+			// Client state is sampled on every heartbeat, independently of
+			// the service refresh round. Never accept a simultaneous success.
+			if report.ExitID == 0 || report.Services != nil || report.ServiceRound != 0 {
+				continue
+			}
+		case "":
+			if report.ServiceRound != round || report.Services == nil {
+				continue
+			}
+			if report.Services = report.Services.ForRoute(now); report.Services == nil {
+				continue
+			}
+		default:
 			continue
 		}
 		seen[report.RouteID] = true
@@ -37,26 +57,45 @@ func (c *serviceCache) storeRoutes(server uint, reports []appproxy.RouteReport, 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n := len(c.routes[server]); n != len(next) {
-		log.Printf("cluster: server=%d VPN route reports=%d", server, len(next))
-	}
-	if len(next) == 0 {
-		delete(c.routes, server)
+	last := c.routes[server]
+	if last.received.After(now) {
 		return
 	}
-	if c.routes == nil {
-		c.routes = make(map[uint][]appproxy.RouteReport)
+	if len(last.reports) != len(next) {
+		log.Printf("cluster: server=%d VPN route reports=%d", server, len(next))
 	}
-	c.routes[server] = next
+	previous := make(map[uint]appproxy.RouteReport, len(last.reports))
+	for _, report := range last.reports {
+		previous[report.RouteID] = report
+	}
+	for _, report := range next {
+		old := previous[report.RouteID]
+		if report.ExitID == 0 || (old.ExitID == report.ExitID && old.TunnelState == report.TunnelState) {
+			continue
+		}
+		state := report.TunnelState
+		if state == "" {
+			state = "measured"
+		}
+		log.Printf("cluster: server=%d VPN route=%d exit=%d tunnel=%s", server, report.RouteID, report.ExitID, state)
+	}
+	if c.routes == nil {
+		c.routes = make(map[uint]routeBatch)
+	}
+	c.routes[server] = routeBatch{received: now, reports: next}
 }
 
 func (r *Registry) RouteReports(server uint, now time.Time) []appproxy.RouteReport {
 	r.services.mu.RLock()
-	reports := r.services.routes[server]
+	batch := r.services.routes[server]
 	r.services.mu.RUnlock()
 	var current []appproxy.RouteReport
-	for _, report := range reports {
-		if report.ServiceRound == r.services.round.Load() && report.Services.ForRoute(now) != nil {
+	for _, report := range batch.reports {
+		if report.TunnelState != "" {
+			if now.Sub(batch.received) < 30*time.Second {
+				current = append(current, report)
+			}
+		} else if report.ServiceRound == r.services.round.Load() && report.Services.ForRoute(now) != nil {
 			current = append(current, report)
 		}
 	}

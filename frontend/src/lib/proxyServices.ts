@@ -53,15 +53,29 @@ export function serviceReadings(kind: Protocol | 'vpn', data?: ProxyServices, no
 
 export type ServiceReadings = ReturnType<typeof serviceReadings>
 
+export type RouteReport = {
+  state: 'working' | 'unanswered' | 'unknown' | 'connecting' | 'failed'
+  checks?: ServiceReadings
+}
+
 export function routeReadings(
   entry: Server | undefined, exit: Server | undefined,
   path: { entryId: number, routeId: number, exitId: number }, now = Date.now(),
-) {
+): RouteReport | undefined {
   if (!entry || entry.id !== path.entryId || !entry.hy2Running || entry.connectionStatus !== 'online') return
   if (path.routeId !== 0 && !entry.supportsRoutes) return
   if (path.exitId !== 0 && (!exit?.exitReady || exit.id !== path.exitId || !exit.hy2Running || exit.connectionStatus !== 'online')) return
   const check = entry.routeChecks?.find(c => c.routeId === path.routeId && c.exitId === path.exitId)
-  return serviceReadings('vpn', check?.services, now)
+  if (check?.tunnelState) {
+    if (!path.exitId || (check.tunnelState !== 'connecting' && check.tunnelState !== 'failed')) return
+    return { state: check.tunnelState }
+  }
+  const checks = serviceReadings('vpn', check?.services, now)
+  if (!checks) return
+  // One response proves the path worked, even if a grouped check was incomplete.
+  const answered = [...checks.summary, ...checks.russian].some(([, value]) =>
+    value === 'partial' || (typeof value === 'number' && value > 0))
+  return { checks, state: answered ? 'working' : serviceAvailability(checks) === 'none' ? 'unanswered' : 'unknown' }
 }
 
 // A partially responding group (RU or Telegram) is never an all-clear.

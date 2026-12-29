@@ -14,12 +14,19 @@ import (
 	"time"
 )
 
+// A retry stays failed until a new child answers a SOCKS5 greeting.
+const (
+	socksConnecting uint32 = iota
+	socksReady
+	socksFailed
+)
+
 type supervisor struct {
 	binPath    string
 	args       []string // аргументы процесса, например ["server","-c","server.yaml"]
 	logWriter  io.Writer
 	socksAddr  string
-	socksReady atomic.Bool
+	socksState atomic.Uint32
 	mu         sync.Mutex
 	done       chan struct{}
 	isRunning  bool
@@ -148,6 +155,7 @@ func (s *supervisor) start() {
 }
 
 func (s *supervisor) supervise(ctx context.Context) {
+	defer s.socksState.Store(socksConnecting)
 	backoff := time.Second
 	for {
 		select {
@@ -163,6 +171,9 @@ func (s *supervisor) supervise(ctx context.Context) {
 
 		log.Printf("hysteria2: запуск (%v)", s.args)
 		if err := s.startProcess(cmd); err != nil {
+			if s.socksAddr != "" && ctx.Err() == nil {
+				s.socksState.Store(socksFailed)
+			}
 			log.Printf("hysteria2 %v: не удалось запустить: %v, повтор через %v", s.args[0], err, backoff)
 			select {
 			case <-time.After(backoff):
@@ -177,6 +188,9 @@ func (s *supervisor) supervise(ctx context.Context) {
 		if ctx.Err() != nil {
 			log.Printf("hysteria2 %v: остановлен", s.args[0])
 			return
+		}
+		if s.socksAddr != "" {
+			s.socksState.Store(socksFailed)
 		}
 		if err != nil {
 			log.Printf("hysteria2 %v: упал (%v), перезапуск через %v", s.args[0], err, backoff)
@@ -211,7 +225,6 @@ func (s *supervisor) waitProcess(ctx context.Context, cmd *exec.Cmd) error {
 	var probe <-chan time.Time
 	if s.socksAddr != "" {
 		probe = time.After(100 * time.Millisecond)
-		defer s.socksReady.Store(false)
 	}
 	for {
 		select {
@@ -222,7 +235,7 @@ func (s *supervisor) waitProcess(ctx context.Context, cmd *exec.Cmd) error {
 			return err
 		case <-probe:
 			if socksListening(ctx, s.socksAddr) {
-				s.socksReady.Store(true)
+				s.socksState.Store(socksReady)
 				probe = nil // one successful greeting per child process
 			} else {
 				probe = time.After(500 * time.Millisecond)

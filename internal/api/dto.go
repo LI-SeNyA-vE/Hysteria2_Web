@@ -38,9 +38,10 @@ type serverDTO struct {
 }
 
 type routeCheckDTO struct {
-	RouteID  uint                     `json:"routeId"`
-	ExitID   uint                     `json:"exitId"`
-	Services *appproxy.ServiceResults `json:"services"`
+	RouteID     uint                     `json:"routeId"`
+	ExitID      uint                     `json:"exitId"`
+	TunnelState string                   `json:"tunnelState,omitempty"`
+	Services    *appproxy.ServiceResults `json:"services,omitempty"`
 }
 
 // Main timestamps heartbeats and evaluates their age on the same clock.

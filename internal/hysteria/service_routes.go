@@ -18,17 +18,27 @@ func (m *Manager) ServiceRoutes() []hyconfig.ServiceRoute {
 	var paths []hyconfig.ServiceRoute
 	out := m.currentCascade
 	add := func(r localRoute) {
+		path := hyconfig.ServiceRoute{RouteID: r.id, ExitID: r.exit}
 		if r.exit == 0 {
 			if r.addr != "" || r.client != nil {
 				return
 			}
 		} else {
 			addr, err := netip.ParseAddrPort(r.addr)
-			if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || !m.routeReadyLocked(r) {
+			client := m.routeClientLocked(r)
+			if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || client == nil {
 				return
 			}
+			switch client.socksState.Load() {
+			case socksReady:
+				path.Endpoint = r.addr
+			case socksFailed:
+				path.TunnelState = hyconfig.TunnelFailed
+			default:
+				path.TunnelState = hyconfig.TunnelConnecting
+			}
 		}
-		paths = append(paths, hyconfig.ServiceRoute{RouteID: r.id, ExitID: r.exit, Endpoint: r.addr})
+		paths = append(paths, path)
 	}
 	// ACL exceptions are profile-specific. Ordinary links take the fallback
 	// even when a client is running on behalf of an exception.

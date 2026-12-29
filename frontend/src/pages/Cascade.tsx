@@ -1,6 +1,6 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
-import { ServiceChecks, ServiceSummary } from '@/components/ServiceChecks'
-import { routeReadings, type ServiceReadings } from '@/lib/proxyServices'
+import { ServiceChecks } from '@/components/ServiceChecks'
+import { routeReadings, serviceAvailability } from '@/lib/proxyServices'
 import { RouteEditor, type VPNRoute } from '@/components/RouteEditor'
 import { apiFetch } from '@/api/client'
 import { getUsers } from '@/api/users'
@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { getServers, saveRoute } from '@/api/servers'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import type { Server } from '@/types'
 
 const title = (s: Server) => s.displayName || s.name
@@ -21,9 +22,9 @@ function Health({ server, current }: { server: Server, current: boolean }) {
     : role === 'main_node1' ? 'Состояние службы VPN на Main'
     : lastSeenAt ? 'Последний отчёт агента · ' + new Date(lastSeenAt).toLocaleString('ru') : 'Отчётов от агента ещё нет'
   const state = status === 'offline' ? 'Нет связи с агентом' : status === 'delayed' ? 'Задержка отчёта'
-    : status !== 'online' ? 'Нет данных' : hy2Running ? 'VPN запущен' : 'VPN остановлен'
+    : status !== 'online' ? 'Нет данных' : hy2Running ? 'Служба VPN запущена' : 'Служба VPN остановлена'
   return <span title={hint} className="inline-flex items-center gap-1.5 text-xs text-sub">
-    <span className={`size-1.5 rounded-full ${status === 'offline' ? 'bg-danger' : status === 'online' && hy2Running ? 'bg-success' : 'bg-warning'}`} />
+    <span className={`size-1.5 shrink-0 rounded-full ${status === 'offline' ? 'bg-danger' : status === 'online' && hy2Running ? 'bg-success' : 'bg-warning'}`} />
     {state}
   </span>
 }
@@ -35,16 +36,42 @@ function Line() {
   </div>
 }
 
-function RouteChecks({ name, checks }: { name: string, checks: ServiceReadings }) {
+function RouteChecks({ name, entry, exit, routeId, current }: {
+  name: string, entry: Server, exit?: Server, routeId: number, current: boolean,
+}) {
+  const report = current ? routeReadings(entry, exit, { entryId: entry.id, routeId, exitId: exit?.id ?? 0 }) : undefined
+  const checks = report?.checks
+  const kind = exit ? 'Каскад' : 'Прямой выход'
+  const stopped = current && [entry, exit].find(s => s?.connectionStatus === 'online' && !s.hy2Running)
+  const states = {
+    working: ['success', kind + ' работает', 'По этому пути ответил хотя бы один тестовый сервис.'],
+    unanswered: ['warning', kind + ' · нет ответа', 'При проверке ни один сервис не ответил. Причина неизвестна.'],
+    unknown: ['muted', kind + ' · нет данных', checks
+      ? 'Проверены не все сервисы. Пока нет подтверждения, что путь работает.'
+      : 'Нет свежей проверки этого пути. Обновите статусы.'],
+    connecting: ['warning', 'Каскад подключается', 'Входной сервер устанавливает туннель до выходного.'],
+    failed: ['danger', 'Каскад прерван', 'Не удалось установить туннель. Входной сервер повторит попытку автоматически.'],
+    stopped: ['danger', kind + ' недоступен', stopped && 'Служба VPN остановлена на ' + title(stopped) + '.'],
+  } as const
+  const [variant, label, explanation] = states[stopped ? 'stopped' : report?.state ?? 'unknown']
+  const segment = title(entry) + ' → ' + (exit ? title(exit) : 'Интернет')
+  const hint = segment + (exit && checks ? ' → Интернет' : '') + ' · ' + explanation
   return <details className="group mt-3">
-    <summary className="flex items-center flex-wrap gap-x-2 gap-y-1 py-2 w-fit list-none cursor-pointer text-xs text-sub hover:text-text [&::-webkit-details-marker]:hidden">
-      <ChevronDown size={14} className="group-open:rotate-180" aria-hidden="true"/>
-      <span>Доступность сервисов<span className="sr-only"> · {name}</span></span>
-      <span aria-hidden="true">·</span>
-      <ServiceSummary checks={checks}/>
+    <summary title={hint} className="flex items-center flex-wrap gap-x-2 gap-y-1 py-1.5 w-fit list-none cursor-pointer text-xs text-sub hover:text-text [&::-webkit-details-marker]:hidden">
+      <span className="sr-only">Проверка маршрута {name}. </span>
+      <Badge variant={variant} className={variant === 'muted' ? 'text-sub!' : undefined}>{label}</Badge>
+      <span className="inline-flex items-center gap-1">
+        {serviceAvailability(checks) === 'partial' ? <span className="text-warning">Частичный доступ</span> : checks ? 'Сервисы' : 'Подробнее'}
+        <ChevronDown size={14} className="group-open:rotate-180" aria-hidden="true"/>
+      </span>
     </summary>
-    <div className="mt-1 pt-3 border-t border-white/[.08]">
-      <ServiceChecks checks={checks}/>
+    <div className="mt-1 pt-3 border-t border-white/[.08] space-y-3">
+      <p className="text-xs text-sub [overflow-wrap:anywhere]">{hint}</p>
+      {exit && report?.state === 'failed' && <p className="text-xs text-sub [overflow-wrap:anywhere]">
+        Проверь, разрешён ли входящий трафик от {title(entry)} на порт UDP {exit.hy2Port} сервера {title(exit)}.{' '}
+        <Link className="text-[#ab9bff] hover:underline" to={`/servers?server=${entry.id}&tab=logs`}>Логи входного сервера</Link>
+      </p>}
+      {checks && <ServiceChecks checks={checks}/>}
     </div>
   </details>
 }
@@ -116,10 +143,10 @@ function RouteRow({ entry, exits, assigned, current }: { entry: Server, exits: S
       </div>
       {automatic && <p className="mt-4 text-xs text-sub">Автоматически выбирается первый добавленный Узел 2. Пока у него нет адреса или сертификата, трафик идёт напрямую.</p>}
       {blocked && <p className="mt-4 text-sm text-warning">Узел 2 недоступен. Выбери другой выход.</p>}
-      {!direct && exit?.exitReady && (exit.connectionStatus === 'offline' || !exit.hy2Running) &&
+      {current && !direct && exit?.exitReady && (exit.connectionStatus === 'offline' || !exit.hy2Running) &&
         <p className="mt-4 text-sm text-warning">Проверь Узел 2. При обрыве связи прямого выхода не будет.</p>}
       {!dirty && !blocked && !save.isPending && !save.isError && <RouteChecks name={title(entry)}
-        checks={current ? routeReadings(entry, exit, { entryId: entry.id, routeId: 0, exitId: direct ? 0 : exit!.id }) : undefined}/>}
+        entry={entry} exit={direct ? undefined : exit} routeId={0} current={current}/>}
       {dirty && <div className="mt-5 flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs text-sub">Изменение затронет все одиночные ссылки на {title(entry)}. Возможен краткий разрыв соединения.</p>
         <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setDraft(undefined); save.reset() }}>Отмена</Button>
@@ -251,8 +278,7 @@ export function Cascade() {
             </div>
             {unavailable && <p className="mt-3 text-warning text-sm">Профиль недоступен. Проверь агент входа и сертификат выхода.</p>}
             {!unavailable && r.id > 0 && edit?.id !== r.id && <RouteChecks name={r.name}
-              checks={current && ready && list.fetchStatus !== 'paused'
-                ? routeReadings(entry, exit, { entryId: r.entryId, routeId: r.id, exitId: r.exitId }) : undefined}/>}
+              entry={entry} exit={exit} routeId={r.id} current={current && list.isSuccess && list.fetchStatus !== 'paused'}/>}
           </section>
         })}
       </div>}

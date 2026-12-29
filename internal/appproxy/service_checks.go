@@ -122,7 +122,8 @@ func (m *Manager) scheduleChecks(round int64, now time.Time, measure func(contex
 		m.probeSlots = make(chan struct{}, 4)
 	}
 	wanted := map[probePath]bool{}
-	for _, path := range m.vpnPaths() {
+	paths, _ := m.vpnPaths()
+	for _, path := range paths {
 		wanted[path] = true
 	}
 	for _, t := range m.tasks {

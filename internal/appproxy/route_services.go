@@ -12,6 +12,7 @@ import (
 type RouteReport struct {
 	RouteID      uint            `json:"routeId"`
 	ExitID       uint            `json:"exitId"`
+	TunnelState  string          `json:"tunnelState,omitempty"` // only while no measurement is possible
 	ServiceRound int64           `json:"serviceRound,omitempty"`
 	Services     *ServiceResults `json:"services,omitempty"`
 }
@@ -24,12 +25,19 @@ func (m *Manager) SetServiceRoutes(snapshot func() []hyconfig.ServiceRoute) {
 
 // Called with m.mu held. Direct routes share one probe. A default outbound
 // can also reuse the same SOCKS listener as a named route and its proxies.
-func (m *Manager) vpnPaths() map[uint]probePath {
+func (m *Manager) vpnPaths() (map[uint]probePath, []RouteReport) {
 	if m.serviceRoutes == nil {
-		return nil
+		return nil, nil
 	}
 	paths := make(map[uint]probePath)
+	var unavailable []RouteReport
 	for _, r := range m.serviceRoutes() {
+		if r.TunnelState != "" {
+			if r.ExitID != 0 && r.Endpoint == "" && (r.TunnelState == hyconfig.TunnelConnecting || r.TunnelState == hyconfig.TunnelFailed) {
+				unavailable = append(unavailable, RouteReport{RouteID: r.RouteID, ExitID: r.ExitID, TunnelState: r.TunnelState})
+			}
+			continue
+		}
 		if r.ExitID == 0 && r.Endpoint == "" {
 			paths[r.RouteID] = probePath{}
 		} else if r.ExitID != 0 && r.Endpoint != "" {
@@ -44,16 +52,30 @@ func (m *Manager) vpnPaths() map[uint]probePath {
 			}
 		}
 	}
-	return paths
+	return paths, unavailable
 }
 
 func (m *Manager) RouteReports() []RouteReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var reports []RouteReport
 	// Read applied paths again. A tunnel may have disappeared or changed
 	// since the probes started.
-	for id, path := range m.vpnPaths() {
+	paths, reports := m.vpnPaths()
+	// A recovered client can reuse the same local port. Discard its old
+	// measurement even if it recovers before the next scheduling pass.
+	if len(reports) > 0 {
+		down := make(map[uint]uint, len(reports))
+		for _, r := range reports {
+			down[r.RouteID] = r.ExitID
+		}
+		for p, c := range m.checks {
+			if p.exit != 0 && down[p.route] == p.exit {
+				c.cancel()
+				delete(m.checks, p)
+			}
+		}
+	}
+	for id, path := range paths {
 		if c := m.checks[path]; c != nil && c.web && c.result != nil {
 			reports = append(reports, RouteReport{RouteID: id, ExitID: path.exit, ServiceRound: c.round, Services: c.result})
 		}

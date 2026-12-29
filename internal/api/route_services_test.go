@@ -11,6 +11,7 @@ import (
 	"hysteria2-web/internal/appproxy"
 	"hysteria2-web/internal/cluster"
 	"hysteria2-web/internal/db"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -76,25 +77,35 @@ func TestVPNRouteServiceReports(t *testing.T) {
 			t.Fatal("internal round or node credentials in server list")
 		}
 		if len(want) > 0 {
-			for _, field := range []string{`"routeChecks"`, `"routeId"`, `"exitId"`, `"services"`} {
+			for _, field := range []string{`"routeChecks"`, `"routeId"`, `"exitId"`} {
 				if !strings.Contains(body, field) {
 					t.Fatalf("missing JSON field %s", field)
 				}
 			}
 		}
-		type key struct{ server, route, exit uint }
+		type key struct {
+			server, route, exit uint
+			state               string
+		}
 		got, expected := map[key]*appproxy.ServiceResults{}, map[key]*appproxy.ServiceResults{}
 		for _, row := range rows {
 			for _, r := range row.RouteChecks {
-				k := key{row.ID, r.RouteID, r.ExitID}
+				k := key{row.ID, r.RouteID, r.ExitID, r.TunnelState}
 				if _, exists := got[k]; exists {
 					t.Fatalf("duplicate route check %v", k)
 				}
 				got[k] = r.Services
 			}
 		}
+		states := 0
 		for _, r := range want {
-			expected[key{entry.ID, r.RouteID, r.ExitID}] = r.Services
+			expected[key{entry.ID, r.RouteID, r.ExitID, r.TunnelState}] = r.Services
+			if r.TunnelState != "" {
+				states++
+			}
+		}
+		if strings.Count(body, `"tunnelState"`) != states || strings.Count(body, `"services"`) != len(want)-states {
+			t.Fatal("expected exactly one of tunnelState or services per route check")
 		}
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("route checks %v, want %v", got, expected)
@@ -104,6 +115,17 @@ func TestVPNRouteServiceReports(t *testing.T) {
 	link, vpn := report(0, 0, 21), report(path.ID, west.ID, 82)
 	beat(other, vpn)
 	expect()
+	tunnel := appproxy.RouteReport{RouteID: path.ID, ExitID: west.ID, TunnelState: hyconfig.TunnelConnecting}
+	beat(other, tunnel)
+	expect()
+	beat(entry, tunnel, link)
+	expect(tunnel, link)
+	tunnel.TunnelState = hyconfig.TunnelFailed
+	beat(entry, tunnel)
+	expect(tunnel)
+	update(&west, "hy2_running", false)
+	expect()
+	update(&west, "hy2_running", true)
 	beat(entry, vpn, link)
 	expect(link, vpn)
 	beat(entry) // An older agent sends no reports.
@@ -137,6 +159,8 @@ func TestVPNRouteServiceReports(t *testing.T) {
 	beat(entry, vpn)
 	update(&path, "exit_id", east.ID)
 	expect()
+	beat(entry, tunnel)
+	expect()
 	changed := report(path.ID, east.ID, 99)
 	beat(entry, changed)
 	expect(changed)
@@ -156,6 +180,12 @@ func TestVPNRouteServiceReports(t *testing.T) {
 	expect(link)
 	update(&entry, "cascade_target", "missing")
 	beat(entry, link)
+	expect()
+	update(&entry, "cascade_target", east.Name)
+	tunnel.RouteID, tunnel.ExitID = 0, east.ID
+	beat(entry, tunnel)
+	expect(tunnel)
+	update(&entry, "cascade_target", "@direct")
 	expect()
 	update(&entry, "cascade_target", east.Name)
 	pinned := report(0, east.ID, 52)
