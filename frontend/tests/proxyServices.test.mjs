@@ -13,9 +13,8 @@ test('site summary uses the mean while details preserve individual timings and n
   for (const kind of ['http', 'https', 'socks5', 'vpn']) {
     const reading = serviceReadings(kind, sample, now)
     const sites = [['YouTube', 0], ['ChatGPT', 94], ['Gemini', 0], ['GitHub', 23]]
-    assert.deepEqual(reading.summary, [['RU', 30], ['TG', { availableDCs: 4 }], ...sites])
+    assert.deepEqual(reading.summary, [['RU', 30], ['Telegram', 'partial'], ...sites])
     assert.deepEqual(reading.russian, [['lenta.ru', 19], ['www.rambler.ru', 40]])
-    assert.deepEqual(reading.dataCenters, [['DC1', 43], ['DC2', 60], ['DC3', 0], ['DC4', 83], ['DC5', 106]])
   }
 })
 
@@ -34,11 +33,10 @@ test('older agents cannot supply timings for new targets', () => {
   const legacy = { checkedAt: sample.checkedAt, yandex: 16, mail: 22, telegram: 55, youtube: 104 }
   const reading = serviceReadings('socks5', legacy, now)
   assert.deepEqual(reading.summary, [
-    ['RU', undefined], ['TG DC2', 55], ['YouTube', 104],
+    ['RU', undefined], ['Telegram', 55], ['YouTube', 104],
     ['ChatGPT', undefined], ['Gemini', undefined], ['GitHub', undefined],
   ])
   assert.deepEqual(reading.russian, [['lenta.ru', undefined], ['www.rambler.ru', undefined]])
-  assert.deepEqual(reading.dataCenters, [['DC2', 55]])
   assert.equal(serviceAvailability(reading), undefined)
 })
 
@@ -50,26 +48,32 @@ test('only valid measured timings show availability', () => {
 
 test('MTProto never advertises web access, even if a route has shared results', () => {
   const reading = serviceReadings('mtproto', sample, now)
-  assert.deepEqual(reading.summary, [['Telegram', { availableDCs: 4 }]])
-  assert.deepEqual(reading.dataCenters, [['DC1', 43], ['DC2', 60], ['DC3', 0], ['DC4', 83], ['DC5', 106]])
+  assert.deepEqual(reading.summary, [['Telegram', 'partial']])
   assert.deepEqual(reading.russian, [])
 })
 
-test('one DC2 failure does not mask other DCs, no timing is averaged', () => {
-  for (const [telegramDCs, availableDCs] of [
-    [[1, 0, 90, 12, 10000], 4], [[0, 0, 0, 0, 0], 0], [[10, 11, 12, 13, 14], 5],
+test('Telegram shows one typical latency or an explicit failure, without changing probe order', () => {
+  for (const [telegramDCs, expected] of [
+    [[230, 11, 220, 10, 328], 220],
+    [[9, 10000, 101, 42, 12], 42],
+    [[1, 0, 90, 12, 10000], 'partial'],
+    [[0, 10, 0, 0, 0], 'partial'],
+    [[0, 0, 0, 0, 0], 0],
   ]) {
-    const reading = serviceReadings('mtproto', { ...sample, telegram: telegramDCs[1], telegramDCs }, now)
-    assert.deepEqual(reading.summary, [['Telegram', { availableDCs }]])
-    assert.deepEqual(reading.dataCenters.map(([, ms]) => ms), telegramDCs)
+    const data = { ...sample, telegram: telegramDCs[1], telegramDCs: Object.freeze(telegramDCs) }
+    const reading = serviceReadings('mtproto', data, now)
+    assert.deepEqual(reading.summary, [['Telegram', expected]])
+    assert.equal('dataCenters' in reading, false)
+    assert.deepEqual(serviceReadings('vpn', data, now).summary[1], reading.summary[0])
   }
 })
 
-test('absent and malformed DC arrays show only the independently reported DC2 value', () => {
+test('older or incomplete reports only use the single reported timing', () => {
   for (const telegramDCs of [undefined, [], [1, 0], [1, 0, 3, 4, 5, 6], [1, 0, null, 4, 5], [1, 0, 3, 4, 10001]]) {
     const reading = serviceReadings('mtproto', { ...sample, telegram: 0, telegramDCs }, now)
-    assert.deepEqual(reading.summary, [['Telegram DC2', 0]])
-    assert.deepEqual(reading.dataCenters, [['DC2', 0]])
+    assert.deepEqual(reading.summary, [['Telegram', 0]])
+    assert.equal(serviceAvailability(reading), undefined)
+    assert.equal(serviceReadings('mtproto', { ...sample, telegram: -1, telegramDCs }, now).summary[0][1], undefined)
   }
 })
 

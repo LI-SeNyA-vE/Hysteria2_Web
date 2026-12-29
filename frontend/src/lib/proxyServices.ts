@@ -2,7 +2,7 @@ import type { Protocol, ProxyServices } from '@/api/proxies'
 import type { Server } from '@/types'
 
 // Zero means the service check failed. Missing measurements stay unknown.
-export type Reading = number | 'partial' | { availableDCs: number } | undefined
+export type Reading = number | 'partial' | undefined
 type Row = [name: string, value: Reading]
 
 function measured(ms?: number) {
@@ -15,18 +15,16 @@ function russianSites(lenta?: number, rambler?: number): Reading {
   return Math.round((lenta + rambler) / 2)
 }
 
-function telegramReadings(data: ProxyServices, telegramOnly: boolean): { summary: Row, details: Row[] } {
+function telegramReading(data: ProxyServices): { value: Reading, complete: boolean } {
   const dcs = data.telegramDCs
-  const label = telegramOnly ? 'Telegram' : 'TG'
   if (!Array.isArray(dcs) || dcs.length !== 5 || Array.from(dcs).some(ms => measured(ms) === undefined)) {
-    // Older agents only tested DC2. Never extrapolate this result to other DCs.
-    const dc2 = measured(data.telegram)
-    return { summary: [label + ' DC2', dc2], details: [['DC2', dc2]] }
+    // Keep a legacy reading without treating it as a complete route check.
+    return { value: measured(data.telegram), complete: false }
   }
-  return {
-    summary: [label, { availableDCs: dcs.filter(ms => ms > 0).length }],
-    details: dcs.map((ms, i) => [`DC${i + 1}`, ms]),
-  }
+  if (dcs.every(ms => ms === 0)) return { value: 0, complete: true }
+  if (dcs.includes(0)) return { value: 'partial', complete: true }
+  // Use the middle response time without reordering the cached API data.
+  return { value: [...dcs].sort((a, b) => a - b)[2], complete: true }
 }
 
 export function serviceReadings(kind: Protocol | 'vpn', data?: ProxyServices, now = Date.now()) {
@@ -34,9 +32,9 @@ export function serviceReadings(kind: Protocol | 'vpn', data?: ProxyServices, no
   const age = now - Date.parse(data.checkedAt)
   if (!Number.isFinite(age) || age < -15000 || age > 180000) return
 
-  const telegram = telegramReadings(data, kind === 'mtproto')
+  const telegram = telegramReading(data)
   const russian: Row[] = []
-  const summary = [telegram.summary]
+  const summary: Row[] = [['Telegram', telegram.value]]
   if (kind !== 'mtproto') {
     const lenta = measured(data.lenta)
     const rambler = measured(data.rambler)
@@ -50,7 +48,7 @@ export function serviceReadings(kind: Protocol | 'vpn', data?: ProxyServices, no
     summary.push(...sites)
     russian.push(['lenta.ru', lenta], ['www.rambler.ru', rambler])
   }
-  return { checkedAt: data.checkedAt, summary, russian, dataCenters: telegram.details, telegramOnly: kind === 'mtproto' }
+  return { checkedAt: data.checkedAt, summary, russian, telegramComplete: telegram.complete, telegramOnly: kind === 'mtproto' }
 }
 
 export type ServiceReadings = ReturnType<typeof serviceReadings>
@@ -68,11 +66,7 @@ export function routeReadings(
 
 // A partially responding group (RU or Telegram) is never an all-clear.
 export function serviceAvailability(checks: ServiceReadings) {
-  if (!checks || checks.dataCenters.length !== 5 || checks.summary.some(([, value]) => value === undefined)) return
-  const states = checks.summary.map(([, v]) => {
-    if (typeof v === 'object') return v.availableDCs === 5 ? 'all' : v.availableDCs === 0 ? 'none' : 'partial'
-    return v === 'partial' ? 'partial' : v === 0 ? 'none' : 'all'
-  })
-  if (states.every(state => state === 'all')) return 'all'
-  return states.every(state => state === 'none') ? 'none' : 'partial'
+  if (!checks?.telegramComplete || checks.summary.some(([, value]) => value === undefined)) return
+  if (checks.summary.every(([, value]) => value === 0)) return 'none'
+  return checks.summary.some(([, value]) => value === 0 || value === 'partial') ? 'partial' : 'all'
 }
