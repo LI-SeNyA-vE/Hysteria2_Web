@@ -11,6 +11,7 @@
 #   PANEL_SOCKS_PORT     — локальный SOCKS5 каскада (TCP 1080)
 #   PANEL_PUBLIC_URL     — https://домен:порт для подписок
 #   PANEL_FIREWALL      — auto (по умолчанию) или off для ручного управления
+#   PANEL_TIME_SYNC      — auto (по умолчанию) или off для внешней синхронизации
 #   PANEL_DATA_DIR       — директория данных                         (по умолч.: /var/lib/hysteria2-panel)
 #   PANEL_DB_DSN         — PostgreSQL DSN (если пусто — используется встроенный SQLite)
 #   PANEL_MAIN_URL       — URL главной панели    (обязателен для node1/node2)
@@ -64,6 +65,116 @@ fi
 download() {
     curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 -fsSL "$1" -o "$2"
 }
+
+# BEGIN PANEL_TIME_SYNC
+# Use one persistent OS clock service. Do not pass enrollment secrets or
+# the rest of the piped installer to package scripts.
+install_time_provider() (
+    umask 022
+    local path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    if command -v apt-get >/dev/null; then
+        env -i PATH="$path" DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --no-upgrade \
+            --no-install-recommends install systemd-timesyncd </dev/null
+    elif command -v dnf >/dev/null; then
+        env -i PATH="$path" dnf -y install chrony </dev/null
+    else
+        return 1
+    fi
+)
+
+# On some VPS networks the distribution's fallback never answers. Leave
+# explicit NTP sources (including DHCP) and administrator overrides alone.
+try_timesyncd_sources() {
+    local dir=/etc/systemd/timesyncd.conf.d settings config
+    local file="$dir/60-hysteria2-panel.conf"
+    [[ ! -e "$file" && ! -L "$file" ]] || return 1
+    command -v grep >/dev/null || return 1
+    settings=$(timedatectl show-timesync 2>/dev/null) || return 1
+    [[ "$settings" == *FallbackNTPServers=* ]] || return 1
+    if grep -Eq '^(System|Link|Runtime)NTPServers=.+' <<<"$settings"; then return 1; fi
+    config=$(systemd-analyze cat-config systemd/timesyncd.conf 2>/dev/null) || return 1
+    if grep -Eq '^[[:space:]]*(Fallback)?NTP[[:space:]]*=' <<<"$config"; then return 1; fi
+    info "Пробуем дополнительные источники времени для systemd-timesyncd"
+    (
+        umask 022
+        mkdir -p "$dir" || exit 1
+        set -C
+        printf '[Time]\nNTP=time.cloudflare.com pool.ntp.org ntp.ubuntu.com\n' >"$file"
+    ) || return 1
+    systemctl restart systemd-timesyncd.service || warn "Не удалось перезапустить systemd-timesyncd"
+}
+
+time_provider() {
+    local unit state selected='' masked=no
+    local units=(chrony.service chronyd.service ntpsec.service ntpd.service ntp.service openntpd.service systemd-timesyncd.service)
+    for unit in "${units[@]}"; do
+        if systemctl is-active --quiet "$unit"; then
+            echo "$unit"
+            return 0
+        fi
+    done
+    for unit in "${units[@]}"; do
+        state=$(systemctl show -p LoadState --value "$unit" 2>/dev/null) || continue
+        if [[ "$state" == masked ]]; then masked=yes; fi
+        [[ "$state" == loaded ]] || continue
+        if systemctl is-enabled --quiet "$unit"; then
+            echo "$unit"
+            return 0
+        fi
+        if [[ -z "$selected" ]]; then selected="$unit"; fi
+    done
+    if [[ -z "$selected" && "$masked" == yes ]]; then return 1; fi
+    echo "$selected"
+}
+
+configure_time_sync() {
+    local unit i
+    case "${PANEL_TIME_SYNC:-auto}" in
+        off) return 0 ;;
+        auto) ;;
+        *) error "PANEL_TIME_SYNC должен быть auto или off" ;;
+    esac
+    if systemd-detect-virt --container --quiet 2>/dev/null; then
+        warn "В контейнере проверьте синхронизацию часов на хосте"
+        return 0
+    fi
+    info "Проверяем синхронизацию времени"
+    if ! unit=$(time_provider); then
+        warn "Служба NTP замаскирована. Проверьте синхронизацию времени вручную"
+        return 0
+    fi
+    if [[ -z "$unit" ]]; then
+        if ! install_time_provider || ! unit=$(time_provider) || [[ -z "$unit" ]]; then
+            warn "Не удалось настроить NTP. Установите systemd-timesyncd или chrony"
+            return 0
+        fi
+    fi
+    if ! systemctl is-active --quiet "$unit"; then
+        if ! systemctl enable --now "$unit"; then
+            warn "Не удалось запустить $unit. Проверьте системное время"
+            return 0
+        fi
+    elif ! systemctl is-enabled --quiet "$unit"; then
+        systemctl enable "$unit" || warn "Проверьте автозапуск $unit после перезагрузки"
+    fi
+    for ((i=0; i<=20; i++)); do
+        if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]] ||
+           { [[ "$unit" == chrony*.service ]] && chronyc -n waitsync 1 0.1 >/dev/null 2>&1; }; then
+            info "Время синхронизировано. Дальнейшую коррекцию выполняет $unit"
+            return 0
+        fi
+        if [[ "$unit" == systemd-timesyncd.service && $i == 5 ]]; then
+            try_timesyncd_sources || :
+        fi
+        if ((i < 20)); then sleep 1; fi
+    done
+    warn "Синхронизация пока не подтверждена. Проверьте исходящий UDP 123 и journalctl -u $unit. Возможны ошибки TLS и Telegram"
+}
+# END PANEL_TIME_SYNC
+
+if [[ ! -e "$CONFIG_FILE" && ! -e "$SERVICE_FILE" && ! -e "$BINARY" ]]; then
+    configure_time_sync
+fi
 
 mkdir -p "$INSTALL_DIR"
 stage=$(mktemp -d "$INSTALL_DIR/.install.XXXXXXXX")
