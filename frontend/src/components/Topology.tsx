@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Globe2, Server, Waypoints } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
 import { routeLabels, routeTone, serverLink, serverTitle, type RouteStatus } from '@/lib/network'
 import { Badge } from './ui/badge'
 

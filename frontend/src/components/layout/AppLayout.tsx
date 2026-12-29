@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Outlet, Navigate, useLocation } from 'react-router-dom'
+import { PanelDialogs } from './PanelDialogs'
 import { Sidebar } from './Sidebar'
 
 export function AppLayout() {
@@ -14,5 +15,6 @@ export function AppLayout() {
     <a className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-layer focus:p-3" href="#content">К содержимому</a>
     <Sidebar />
     <main id="content" className="min-w-0"><Outlet /></main>
+    <PanelDialogs />
   </div>
 }

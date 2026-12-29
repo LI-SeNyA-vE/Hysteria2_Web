@@ -10,7 +10,9 @@ import { getUsers } from '@/api/users'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, Globe2, Pencil, Plus, Server as ServerIcon, Waypoints } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { usePanelNavigate, type PanelDialogProps } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { useSearchParams } from 'react-router-dom'
 import { getServers, saveRoute } from '@/api/servers'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -200,15 +202,9 @@ export function Cascade() {
   const single = params.get('tab') === 'links'
   const filter = Number(params.get('user'))
   const issues = params.get('issues') === '1'
-  const creating = params.get('new') === '1'
-  const query = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
-  const list = useQuery({ queryKey: ['vpn-routes'], queryFn: getVPNRoutes, refetchInterval: 30000 })
-  const users = useQuery({ queryKey: ['users'], queryFn: getUsers })
+  const open = usePanelNavigate()
   const [edit, setEdit] = useState<VPNRoute>()
-  const servers = query.data ?? []
-  const entries = servers.filter(isEntry)
-  const exits = servers.filter(s => s.role === 'node2')
-  const routes = list.data ?? []
+  const { query, list, users, servers, entries, exits, routes, current, fresh, ready } = useRouteData()
   const qc = useQueryClient()
   const [confirmReset, setConfirmReset] = useState(false)
   const customCount = routes.filter(route => !route.autoName).length
@@ -219,11 +215,7 @@ export function Cascade() {
       setConfirmReset(false)
     },
   })
-  const ready = users.isSuccess && query.isSuccess && list.isSuccess
-  const current = query.isSuccess && query.fetchStatus !== 'paused'
-  const fresh = current && list.isSuccess && list.fetchStatus !== 'paused'
   const paths = routes.map(r => routeStatus(r, servers, fresh))
-  const selected = paths.find(p => p.route.id === Number(params.get('route')))
   const visible = paths.filter(p => (!filter || !p.route.excluded?.includes(filter)) &&
     (!issues || p.partial || p.checks?.restricted || p.state !== 'working'))
   function change(key: string, value?: string) {
@@ -232,17 +224,11 @@ export function Cascade() {
     else next.delete(key)
     setParams(next, { replace: !value })
   }
-  const available = entries.flatMap(e => [0, ...exits.filter(s => s.exitReady).map(s => s.id)].map(exitId => ({ entryId: e.id, exitId })))
-  const free = available.find(p => entries.some(s => s.id === p.entryId && s.supportsRoutes) &&
-    !routes.some(r => r.entryId === p.entryId && r.exitId === p.exitId))
-  const initial = edit ?? (creating && entries.length ? {
-    id: 0, name: '', autoName: true, entryId: free?.entryId ?? entries[0].id, exitId: free?.exitId ?? 0, excluded: [],
-  } : undefined)
   return <div className="page @container">
     <PageHeader title="Маршруты" description={single ? 'Один выход для всех одиночных ссылок каждого входного сервера.' : 'Каждый маршрут становится отдельным профилем в подписке.'}
       action={<>
         <RefreshStatus sources={['servers', 'vpn-routes', 'users', 'profile-pairs']} probe="routes" />
-        {!single && <Button onClick={() => change('new', '1')} disabled={!ready || !entries.length}><Plus size={16}/>Добавить маршрут</Button>}
+        {!single && <Button onClick={() => open('/cascade?new=1')} disabled={!ready || !entries.length}><Plus size={16}/>Добавить маршрут</Button>}
       </>}/>
     <nav aria-label="Тип подключения" className="flex gap-1 p-1 rounded-xl w-fit bg-hover mb-5">
       {['Подписки', 'Одиночные ссылки'].map((name, i) => (
@@ -272,7 +258,6 @@ export function Cascade() {
         </div>
         <ProfilePairs users={users.data ?? []} entries={entries} exits={exits}/>
       </>}
-      {params.has('route') && ready && !selected && <p className="notice text-warning">Маршрут не найден. Выберите другой путь.</p>}
       {!!routes.length && <section className="surface divide-y divide-line">
         <div className="flex items-center flex-wrap gap-3 p-4">
           <label className="text-sm flex items-center flex-wrap gap-2 min-w-0">Доступ
@@ -291,7 +276,7 @@ export function Cascade() {
         </div>}
         {visible.map(({ route: r, state, checks, entry, exit }) => <article key={r.id}
           className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-4 px-4 sm:px-5 @min-[760px]:grid-cols-[minmax(0,1.35fr)_minmax(0,.8fr)_minmax(0,1fr)_auto] hover:bg-elevated">
-          <button className="flex items-center gap-3 text-left min-w-0" onClick={() => change('route',String(r.id))}>
+          <button className="flex items-center gap-3 text-left min-w-0" onClick={() => open('/cascade?route=' + r.id)}>
             <span className={'grid size-10 shrink-0 place-items-center rounded-xl ' + (r.exitId ? 'bg-accent/10 text-accent' : 'bg-success/10 text-success')}>
               {r.exitId ? <Waypoints size={19}/> : <Globe2 size={19}/>}
             </span>
@@ -304,7 +289,7 @@ export function Cascade() {
             {r.excluded?.length ? 'Исключений — ' + r.excluded.length : 'Для всех'}
             <div className="text-xs text-sub mt-1">{r.autoName ? 'Автоназвание' : 'Своё название'}</div>
           </div>
-          <button aria-label={'Диагностика ' + r.name} onClick={() => change('route',String(r.id))}
+          <button aria-label={'Диагностика ' + r.name} onClick={() => open('/cascade?route=' + r.id)}
             className="rounded-lg text-left px-2 py-1 hover:bg-hover @max-[760px]:row-start-3 @max-[760px]:col-span-2 @max-[760px]:flex @max-[760px]:flex-wrap items-center gap-2 @max-[760px]:px-0">
             <Badge dot variant={routeTone(state)}>{routeLabels[state]}</Badge>
             <span className="flex gap-1 items-center text-xs text-sub @min-[760px]:mt-1">
@@ -329,19 +314,49 @@ export function Cascade() {
         <Button loading={reset.isPending} onClick={() => reset.mutate()}>Применить ко всем</Button>
       </div>
     </Dialog>}
-    {selected && !single && !initial && <RouteDetails path={selected} current={current} onClose={() => change('route')}/>}
-    {creating && ready && !single && !!entries.length && !free ?
-      <Dialog open title="Добавить маршрут" onClose={() => change('new')}>
-        <p className="text-sm text-sub">{entries.some(e => e.supportsRoutes)
-          ? 'Для всех доступных сочетаний входа и выхода уже есть маршруты. Измените существующий путь или подключите ещё один сервер.'
-          : 'Обновите агенты входных серверов и установите Hysteria 2.14 или новее.'}</p>
-        <div className="flex flex-wrap gap-3 mt-5 items-center justify-between">
-          <Link className="text-link" to="/servers">Открыть серверы</Link>
-          <Button onClick={() => change('new')}>К маршрутам</Button>
-        </div>
-      </Dialog> : initial && !single && ready && users.data && <RouteEditor initial={initial} servers={servers} entries={entries} exits={exits} routes={routes} users={users.data} close={() => {
-      setEdit(undefined)
-      if (creating) change('new')
-    }}/>}
+    {edit && !single && ready && <RouteEditor initial={edit} servers={servers} entries={entries} exits={exits}
+      routes={routes} users={users.data ?? []} close={() => setEdit(undefined)}/>}
   </div>
+}
+
+function useRouteData(includeUsers = true) {
+  const query = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
+  const list = useQuery({ queryKey: ['vpn-routes'], queryFn: getVPNRoutes, refetchInterval: 30000 })
+  const users = useQuery({ queryKey: ['users'], queryFn: getUsers, enabled: includeUsers })
+  const servers = query.data ?? []
+  const entries = servers.filter(isEntry)
+  const exits = servers.filter(s => s.role === 'node2')
+  const routes = list.data ?? []
+  const ready = users.isSuccess && query.isSuccess && list.isSuccess
+  const current = query.isSuccess && query.fetchStatus !== 'paused'
+  const fresh = current && list.isSuccess && list.fetchStatus !== 'paused'
+  return { query, list, users, servers, entries, exits, routes, current, fresh, ready }
+}
+
+export function CascadeDialog({ params, close }: PanelDialogProps) {
+  const creating = params.get('new') === '1'
+  const { query, list, users, servers, entries, exits, routes, current, fresh, ready } = useRouteData(creating)
+  const route = routes.find(r => r.id === Number(params.get('route')))
+  if (!creating && route) return <RouteDetails path={routeStatus(route, servers, fresh)} current={current} onClose={close}/>
+  if (creating ? !ready : !list.isSuccess) {
+    const failed = [query, list, ...(creating ? [users] : [])].some(q => q.isError || q.fetchStatus === 'paused')
+    return <Dialog open title={creating ? 'Добавить маршрут' : 'Маршрут'} onClose={close}>
+      {failed ? 'Не удалось обновить данные. Проверьте связь с Main.' : 'Загружаем маршруты…'}
+    </Dialog>
+  }
+  if (!creating) return <Dialog open title="Маршрут не найден" onClose={close}>Выберите другой путь.</Dialog>
+  const available = entries.flatMap(e => [0, ...exits.filter(s => s.exitReady).map(s => s.id)].map(exitId => ({ entryId: e.id, exitId })))
+  const free = available.find(p => entries.some(s => s.id === p.entryId && s.supportsRoutes) &&
+    !routes.some(r => r.entryId === p.entryId && r.exitId === p.exitId))
+  if (!free) return <Dialog open title="Добавить маршрут" onClose={close}>
+    <p className="text-sm text-sub">{!entries.length ? 'Для маршрута нужен входной узел.' : entries.some(e => e.supportsRoutes)
+      ? 'Для всех доступных сочетаний входа и выхода уже есть маршруты. Измените существующий путь или подключите ещё один сервер.'
+      : 'Обновите агенты входных серверов и установите Hysteria 2.14 или новее.'}</p>
+    <div className="flex flex-wrap gap-3 mt-5 items-center justify-between">
+      <Link className="text-link" to="/servers">Открыть серверы</Link>
+      <Button onClick={close}>Закрыть</Button>
+    </div>
+  </Dialog>
+  return <RouteEditor initial={{ id: 0, name: '', autoName: true, ...free, excluded: [] }}
+    servers={servers} entries={entries} exits={exits} routes={routes} users={users.data ?? []} close={close}/>
 }

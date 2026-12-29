@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { usePanelNavigate, type PanelDialogProps } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
 import { Copy, Check, ScrollText, Pencil, LayoutList, Cable, Plus, Search, ArrowRight } from 'lucide-react'
 import { getServers, updateServerName } from '@/api/servers'
 import { issueNodeInvite } from '@/api/settings'
@@ -19,27 +20,23 @@ import { roles, isMain, serverTitle, serverLink } from '@/lib/network'
 import type { Server as ServerType } from '@/types'
 
 export function Servers() {
-  const [params, setParams] = useSearchParams()
+  const open = usePanelNavigate()
   const [search, setSearch] = useState('')
   const [role, setRole] = useState('')
   const query = useQuery({queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000})
   const servers = query.data ?? []
   const current = query.isSuccess && query.fetchStatus !== 'paused'
-  const selected = servers.find(s => s.id === Number(params.get('server')))
-  const tab = params.get('tab')
   const visible = servers.filter(s => (!role || role === s.role || (role === 'node1' && s.role === 'main_node1')) &&
     [s.name, s.displayName, s.publicIp].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-  const close = () => setParams({}, { replace: true })
 
   return <div className="page">
     <PageHeader title="Серверы"
       description={current ? 'В сети ' + servers.filter(s => s.connectionStatus === 'online').length + ' из ' + servers.length + '. Настройки и логи доступны по имени сервера.' : undefined}
       action={<>
         <RefreshStatus sources={['servers']}/>
-        <Button onClick={() => setParams({ new: '1' })}><Plus size={16}/>Подключить сервер</Button>
+        <Button onClick={() => open('/servers?new=1')}><Plus size={16}/>Подключить сервер</Button>
       </>} />
     {!current && !query.isPending && <p className="notice text-warning" role="alert">Статусы не обновились. Данные могут быть устаревшими.</p>}
-    {current && params.has('server') && !selected && <p className="notice text-warning">Сервер не найден. Выберите другой сервер.</p>}
     <div className="surface">
       <div className="p-4 flex flex-wrap gap-3 items-center justify-between border-b border-line">
         <div className="relative grow max-w-sm">
@@ -59,17 +56,31 @@ export function Servers() {
       <Link to="/settings#updates" className="text-link">Версии и обновление агентов <ArrowRight size={14}/></Link>
       <Link to="/settings#node-domains" className="text-link">Сертификаты входных узлов <ArrowRight size={14}/></Link>
     </div>
-    {params.get('new') === '1' && <Dialog open title="Подключить сервер" onClose={close} className="max-w-xl"><ConnectNodeBlock servers={servers}/></Dialog>}
-    {selected && (tab === 'logs' ?
-      <Dialog open title={'Логи · ' + serverTitle(selected)} onClose={close} className="max-w-5xl">
-        <LogViewer key={selected.id} embedded server={selected} initial={selected.role === 'main' ? 'panel' : 'hysteria'}/>
-      </Dialog> :
-      <ServerDetailDialog key={selected.id} server={selected} current={current} onClose={close}/>)}
   </div>
 }
 
-function ServerDetailDialog({ server, onClose, current }: { server: ServerType, onClose: () => void, current: boolean }) {
-  const [params, setParams] = useSearchParams()
+export function ServerDialog({ params, close }: PanelDialogProps) {
+  const query = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
+  const servers = query.data ?? []
+  if (params.get('new') === '1') return <Dialog open title="Подключить сервер" onClose={close} className="max-w-xl">
+    <ConnectNodeBlock servers={servers}/>
+  </Dialog>
+  const server = servers.find(s => s.id === Number(params.get('server')))
+  const current = query.isSuccess && query.fetchStatus !== 'paused'
+  if (!server) return <Dialog open title="Сервер" onClose={close}>
+    {current ? 'Сервер не найден. Выберите другой сервер.' : query.isPending && query.fetchStatus !== 'paused'
+      ? 'Загружаем сервер…' : 'Нет связи с панелью.'}
+  </Dialog>
+  if (params.get('tab') === 'logs') return <Dialog open title={'Логи · ' + serverTitle(server)} onClose={close} className="max-w-5xl">
+    <LogViewer key={server.id} embedded server={server} initial={server.role === 'main' ? 'panel' : 'hysteria'}/>
+  </Dialog>
+  return <ServerDetailDialog key={server.id} server={server} current={current} params={params} onClose={close}/>
+}
+
+function ServerDetailDialog({ server, onClose, current, params }: {
+  server: ServerType, onClose: () => void, current: boolean, params: URLSearchParams
+}) {
+  const open = usePanelNavigate()
   const qc = useQueryClient()
   const [editName, setEditName] = useState(server.displayName ?? '')
   const rename = useMutation({
@@ -91,7 +102,7 @@ function ServerDetailDialog({ server, onClose, current }: { server: ServerType, 
     <div className="grid gap-5 md:grid-cols-[176px_minmax(0,1fr)] md:gap-6">
       <nav aria-label="Разделы сервера" className="grid grid-cols-2 gap-1 min-w-0 md:sticky md:top-4 md:grid-cols-1 md:self-start">
         {sections.map(item => <button key={item.id} type="button" aria-current={section === item.id ? 'true' : undefined}
-          onClick={() => setParams({ server: String(server.id), tab: item.id }, { replace: true })}
+          onClick={() => open(serverLink(server.id, item.id))}
           className={cn('flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-[13px] font-medium',
             section === item.id ? 'bg-active text-accent' : 'text-sub hover:bg-hover hover:text-text')}>
           <item.icon aria-hidden className="size-4 shrink-0"/>{item.label}

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { usePanelNavigate, type PanelDialogProps } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { useSearchParams } from 'react-router-dom'
 import { Check, Copy, ExternalLink, Link2, Pencil, Plus, QrCode, Trash2 } from 'lucide-react'
 import { getSubscriptions, createSubscription, deleteSubscription } from '@/api/subscriptions'
 import { getUsers } from '@/api/users'
@@ -25,7 +27,7 @@ export function Subscriptions() {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
   const scope = Number(params.get('user'))
-  const creating = params.get('new') === '1'
+  const open = usePanelNavigate()
   const query = params.get('q') ?? ''
   const [search, setSearch] = useState(query)
   useEffect(() => { setSearch(query) }, [query, scope])
@@ -52,16 +54,10 @@ export function Subscriptions() {
       setTimeout(() => setCopied(current => current === sub.id ? undefined : current), 2000)
     },
   })
-  function openForm(open: boolean) {
-    const next = new URLSearchParams(params)
-    if (open) next.set('new', '1')
-    else next.delete('new')
-    setParams(next, { replace: true })
-  }
-  function reset(userId?: number) {
+  function reset() {
     setSearch('')
     setFilter('')
-    setParams(userId ? { user: String(userId) } : {}, { replace: true })
+    setParams({}, { replace: true })
   }
   const term = search.trim().toLowerCase()
   const now = Date.now()
@@ -82,7 +78,7 @@ export function Subscriptions() {
     <PageHeader title="Подписки" description={list.data ? 'Всего ' + subs.length + ' · Без обращений ' + subs.filter(s => !s.lastAccessedAt).length : undefined}
       action={<>
         <RefreshStatus sources={['subscriptions', 'users']} />
-        <Button onClick={() => openForm(true)}><Plus size={16}/>Создать подписку</Button>
+        <Button onClick={() => open('/subscriptions?new=1' + (scope ? '&user=' + scope : ''))}><Plus size={16}/>Создать подписку</Button>
       </>} />
 
     {list.fetchStatus === 'paused' && <p role="alert" className="mb-4 text-sm text-warning">Нет связи с панелью. Статусы могут устареть.</p>}
@@ -90,7 +86,7 @@ export function Subscriptions() {
     {accounts.isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось проверить доступ пользователей. {accounts.error.message}</p>}
     <section className="surface @container" aria-label="Подписки VPN">
       <AccessToolbar search={search} setSearch={setSearch} placeholder="Название, имя или токен"
-        filter={filter} setFilter={setFilter} options={filters} userScope={userScope} reset={() => reset()} shown={visible.length} total={subs.length} />
+        filter={filter} setFilter={setFilter} options={filters} userScope={userScope} reset={reset} shown={visible.length} total={subs.length} />
       {list.isPending || (accounts.isPending && needsAccess) ? <AccessEmpty message="Загружаем подписки…" />
         : needsAccess && accounts.isError ? <AccessEmpty message="Фильтр по доступу недоступен. Обновите статусы." />
         : !visible.length ? list.data && (search || filter
@@ -158,12 +154,6 @@ export function Subscriptions() {
           </div>}
     </section>
     <p className="mt-4 text-[13px] text-sub">Срок действия и лимит общие для всех подписок <Link to="/users" className="text-accent hover:underline">пользователя</Link>. Последний запрос показывает, когда клиент загрузил список профилей.</p>
-    {creating && <CreateDialog users={users} initialUserId={scope} loading={accounts.isPending} error={accounts.error?.message}
-      close={() => openForm(false)} created={sub => {
-        void refresh()
-        reset(scope ? sub.userId : undefined)
-        setQR(sub)
-      }} />}
     {editing && <EditUserDialog user={editing} close={() => setEditing(undefined)} />}
     {qr && <AccessQR title="QR-код подписки" name={qr.name} url={qr.url} close={() => setQR(undefined)} />}
     {removing && <ConfirmRemoval title={'Удалить подписку «' + removing.name + '»?'} close={() => setRemoving(undefined)}
@@ -173,13 +163,20 @@ export function Subscriptions() {
   </div>
 }
 
-function CreateDialog({ users, initialUserId, loading, error, close, created }: {
-  users: User[], initialUserId: number, loading: boolean, error?: string, close: () => void, created: (sub: Subscription) => void
-}) {
+export function NewSubscriptionDialog({ params, close }: PanelDialogProps) {
+  const qc = useQueryClient()
+  const accounts = useQuery({ queryKey: ['users'], queryFn: getUsers })
+  const users = accounts.data ?? []
+  const loading = accounts.isPending
+  const error = accounts.error?.message
   const [name, setName] = useState('')
-  const [userId, setUserId] = useState(initialUserId)
+  const [userId, setUserId] = useState(Number(params.get('user')))
   const user = users.find(u => u.id === userId)
-  const create = useMutation({ mutationFn: createSubscription, onSuccess: created })
+  const create = useMutation({
+    mutationFn: createSubscription,
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['subscriptions'] }) },
+  })
+  if (create.data) return <AccessQR title="QR-код подписки" name={create.data.name} url={create.data.url} close={close}/>
   return <Dialog open title="Новая подписка" description="По одной ссылке VPN-клиент получит все доступные пользователю маршруты."
     onClose={() => !create.isPending && close()}>
     {loading ? <p role="status" className="text-sub">Загружаем пользователей…</p>

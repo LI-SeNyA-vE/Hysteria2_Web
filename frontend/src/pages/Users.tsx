@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { usePanelNavigate, type PanelDialogProps } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { useSearchParams } from 'react-router-dom'
 import { Check, Copy, Pencil, Plus, QrCode, Trash2 } from 'lucide-react'
 import { getUsers, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
 import { getSubscriptions } from '@/api/subscriptions'
@@ -17,7 +19,7 @@ import { Select } from '@/components/ui/select'
 import { isEntry, serverTitle as nameOf } from '@/lib/network'
 import { accessState, expiresSoon } from '@/lib/access'
 import { formatBytes, copyToClipboard } from '@/lib/utils'
-import type { Server, User } from '@/types'
+import type { User } from '@/types'
 
 const columns = '@min-[590px]:grid-cols-4 @min-[900px]:grid-cols-[1.2fr_1fr_1.2fr_1fr_1fr_192px] items-center gap-x-4 px-4 sm:px-5'
 const caption = 'block mb-1 text-xs text-sub @min-[900px]:sr-only'
@@ -29,7 +31,7 @@ const filters = {
 export function Users() {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
-  const creating = params.get('new') === '1'
+  const open = usePanelNavigate()
   const scope = Number(params.get('user'))
   const requested = params.get('status') ?? ''
   const status = Object.hasOwn(filters, requested) ? requested : ''
@@ -121,7 +123,7 @@ export function Users() {
       description={accounts.data ? 'Всего ' + users.length + ' · С доступом к VPN ' + totalActive + ' · Без доступа ' + (users.length - totalActive) : undefined}
       action={<>
         <RefreshStatus sources={['users', 'servers', 'subscriptions']} />
-        <Button onClick={() => setParam('new', '1')}><Plus size={16}/>Добавить пользователя</Button>
+        <Button onClick={() => open('/users?new=1')}><Plus size={16}/>Добавить пользователя</Button>
       </>} />
 
     {accounts.fetchStatus === 'paused' && <p role="alert" className="mb-4 text-sm text-warning">Нет связи с панелью. Статусы могут устареть.</p>}
@@ -215,20 +217,28 @@ export function Users() {
       confirm={() => remove.mutate(removing.id)} pending={remove.isPending} error={remove.error?.message}>
       Пользователь потеряет доступ к VPN. Одиночная ссылка и все подписки перестанут работать.
     </ConfirmRemoval>}
-    {creating && <CreateUserDialog servers={vpnServers} loading={nodes.isPending} error={nodes.error?.message}
-      close={() => setParam('new', '')} created={() => { refresh(); reset() }} />}
     {qrUser && <AccessQR title="QR-код одиночной ссылки" name={qrUser.name + (qrServer ? ' · ' + nameOf(qrServer) : '')}
       loading={connection.isFetching} error={connection.error?.message} url={connection.data?.uri} close={() => setQrUser(undefined)} />}
   </div>
 }
 
-function CreateUserDialog({ servers, loading, error, close, created }: {
-  servers: Server[], loading: boolean, error?: string, close: () => void, created: () => void
-}) {
+export function NewUserDialog({ close }: PanelDialogProps) {
+  const qc = useQueryClient()
+  const nodes = useQuery({ queryKey: ['servers'], queryFn: getServers })
+  const servers = (nodes.data ?? []).filter(isEntry)
+  const loading = nodes.isPending
+  const error = nodes.error?.message
   const [name, setName] = useState('')
   const [serverId, setServerId] = useState<number>()
   const node = serverId === undefined ? servers[0] : servers.find(s => s.id === serverId)
-  const create = useMutation({ mutationFn: createUser, onSuccess: created })
+  const create = useMutation({
+    mutationFn: createUser,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['users'] })
+      void qc.invalidateQueries({ queryKey: ['stats'] })
+      close()
+    },
+  })
   return <Dialog open onClose={() => !create.isPending && close()} title="Новый пользователь" description="Панель создаст пароль автоматически.">
     <form className="grid gap-4 text-sm" onSubmit={event => {
       event.preventDefault()

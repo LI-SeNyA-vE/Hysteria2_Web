@@ -4,7 +4,9 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cable, ChevronRight, Copy, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Pencil, Trash2, ScrollText, SlidersHorizontal, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { usePanelNavigate, type PanelDialogProps } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { useSearchParams } from 'react-router-dom'
 import { getVPNRoutes, type VPNRoute } from '@/api/routes'
 import { createProxy, editProxy, getAccess, getProxies, getProxyPorts, protocols, updateProxy, type Protocol, type ProxyInfo } from '@/api/proxies'
 import { getServers } from '@/api/servers'
@@ -189,31 +191,18 @@ const portKey = (p: ProxyInfo) => p.serverId + ':' + p.port
 const columns = 'gap-x-4 px-4 sm:px-5 @min-[860px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.1fr)_158px]'
 const linkStyle = 'inline-flex items-center gap-1 text-xs text-accent hover:underline'
 
-export function Proxies() {
+function useProxyData() {
   const qc = useQueryClient()
   const refresh = () => qc.invalidateQueries({ queryKey: ['proxies'] })
   const routes = useQuery({ queryKey: ['vpn-routes'], queryFn: getVPNRoutes })
   const nodes = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
   const list = useQuery({ queryKey: ['proxies'], queryFn: getProxies, refetchInterval: 5000 })
-  const action = useMutation({ mutationFn: updateProxy, onSuccess: refresh })
-  const [params, setParams] = useSearchParams()
-  const [search, setSearch] = useState('')
-  const [protocol, setProtocol] = useState('')
-  const [status, setStatus] = useState('')
-  const [dialog, setDialog] = useState<{ id: number, mode: 'access' | 'edit' | 'delete' }>()
-  const creating = params.get('new') === '1'
-  const checking = !creating && params.has('check')
-  const serverId = Number(params.get('server'))
-  const port = Number(params.get('port'))
-  const initial = choices.find(c => c.kind === params.get('kind'))?.kind ?? 'mtproto'
   const servers = nodes.data ?? []
   const byId = new Map(servers.map(s => [s.id, s]))
   const items = list.data ?? []
   const offline = list.isError || list.fetchStatus === 'paused'
   const loaded = !!list.data && !!nodes.data && !!routes.data
   const ready = loaded && !offline && !nodes.isError && !routes.isError
-  const canCreate = ready && !!servers.length
-  const term = search.trim().toLowerCase()
   const groups = new Map<string, number>()
   const rows = items.map(p => {
     const node = byId.get(p.serverId)
@@ -225,8 +214,46 @@ export function Proxies() {
     groups.set(portKey(p), (groups.get(portKey(p)) ?? 0) + 1)
     return { p, node, path, route, report }
   })
-  const selectedId = checking ? Number(params.get('check')) : dialog?.id
-  const selected = rows.find(row => row.p.id === selectedId)
+  return { routes, nodes, list, servers, byId, items, offline, loaded, ready, groups, rows, refresh }
+}
+
+export function ProxyDialog({ params, close }: PanelDialogProps) {
+  const { routes, nodes, list, servers, items, offline, loaded, ready, groups, rows, refresh } = useProxyData()
+  const creating = params.get('new') === '1'
+  const initial = choices.find(c => c.kind === params.get('kind'))?.kind ?? 'mtproto'
+  const selected = rows.find(row => row.p.id === Number(params.get('check')))
+  if (!creating && selected) return <ProxyCheckDialog proxy={selected.p} node={selected.node} path={selected.path}
+    shared={groups.get(portKey(selected.p))!} report={selected.report} offline={offline} close={close}/>
+  if (creating ? !loaded : !list.isSuccess) {
+    const failed = [nodes, routes, list].some(q => q.isError || q.fetchStatus === 'paused')
+    return <Dialog open title={creating ? 'Новый прокси' : 'Проверка прокси'} onClose={close}>
+      {failed ? 'Не удалось обновить данные. Проверьте связь с Main.' : 'Загружаем доступы…'}
+    </Dialog>
+  }
+  if (!creating) return <Dialog open title="Прокси не найден" onClose={close}>
+    <p className="text-sm text-sub">Доступ мог быть удалён. Проверьте список прокси.</p>
+  </Dialog>
+  if (!servers.length) return <Dialog open title="Новый прокси" onClose={close}>
+    Для создания прокси <Link className="text-accent hover:underline" to="/servers?new=1">подключите сервер</Link>.
+  </Dialog>
+  return <ProxyEditor initial={initial} routes={routes.data ?? []} items={items} servers={servers} close={close}
+    ready={ready} saved={() => { close(); void refresh() }}/>
+}
+
+export function Proxies() {
+  const open = usePanelNavigate()
+  const { routes, nodes, list, servers, byId, items, offline, ready, groups, rows, refresh } = useProxyData()
+  const action = useMutation({ mutationFn: updateProxy, onSuccess: refresh })
+  const [params, setParams] = useSearchParams()
+  const [search, setSearch] = useState('')
+  const [protocol, setProtocol] = useState('')
+  const [status, setStatus] = useState('')
+  const [dialog, setDialog] = useState<{ id: number, mode: 'access' | 'edit' | 'delete' }>()
+  const serverId = Number(params.get('server'))
+  const port = Number(params.get('port'))
+  const canCreate = ready && !!servers.length
+  const term = search.trim().toLowerCase()
+  const selected = rows.find(row => row.p.id === dialog?.id)
   const selectedServer = byId.get(serverId)
   const filtered = rows.filter(({ p, node, path, route, report }) => {
     if ((serverId && p.serverId !== serverId) || (port && p.port !== port) || (protocol && p.kind !== protocol)) return false
@@ -234,31 +261,20 @@ export function Proxies() {
     return [p.name, p.host, p.port, protocols[p.kind], node?.name, path, route?.name].join(' ').toLowerCase().includes(term)
   })
 
-  function show(query: { check: string } | { new: '1', kind: Protocol } | null) {
-    const next = new URLSearchParams(params)
-    for (const key of ['new', 'kind', 'check']) next.delete(key)
-    if (query) for (const [k, v] of Object.entries(query)) next.set(k, v)
-    setDialog(undefined)
-    setParams(next, { replace: true })
-  }
-
   function resetFilters() {
     setStatus('')
     setProtocol('')
     setSearch('')
-    if (serverId || port || creating) setParams({}, { replace: true })
+    if (serverId || port) setParams({}, { replace: true })
   }
 
-  const close = () => {
-    setDialog(undefined)
-    if (checking || creating) show(null)
-  }
+  const close = () => setDialog(undefined)
 
   return <div className="page">
     <PageHeader title="Прокси" description="У каждого доступа свой ключ и лимит, даже на общем порту."
       action={<>
         <RefreshStatus sources={['proxies', 'vpn-routes', 'servers', 'proxy-ports']} probe/>
-        <Button disabled={!canCreate} onClick={() => show({ new: '1', kind: 'mtproto' })}><Plus size={16}/>Создать прокси</Button>
+        <Button disabled={!canCreate} onClick={() => open('/proxies?new=1')}><Plus size={16}/>Создать прокси</Button>
       </>}/>
     {[routes.error, nodes.error, list.error, action.error].map((e, i) => e && <p role="alert" key={i} className="mb-4 text-sm text-danger">{e.message}</p>)}
     {list.fetchStatus === 'paused' ? <p role="alert" className="mb-4 text-sm text-warning">Нет связи с панелью. Статусы могут устареть.</p>
@@ -269,7 +285,7 @@ export function Proxies() {
     {list.data && !items.length && <section className="surface overflow-hidden">
       <h2 className="px-5 py-4 font-semibold">Выберите тип подключения</h2>
       {choices.map(({ kind, icon: Icon, name, detail }) =>
-        <button key={kind} disabled={!canCreate} onClick={() => show({ new: '1', kind })}
+        <button key={kind} disabled={!canCreate} onClick={() => open('/proxies?new=1&kind=' + kind)}
           className="flex items-center gap-3 px-5 py-4 border-t border-line w-full text-left hover:bg-hover disabled:opacity-50">
           <span className="grid place-items-center rounded-xl bg-accent/10 text-accent size-10 shrink-0"><Icon size={19}/></span>
           <span className="grow">
@@ -317,7 +333,7 @@ export function Proxies() {
         {filtered.map(({ p, path, route, report }) => {
           const Icon = choices.find(c => c.kind === p.kind)?.icon ?? Cable
           const shared = groups.get(portKey(p))!
-          const check = () => show({ check: String(p.id) })
+          const check = () => open('/proxies?check=' + p.id)
           return <li key={p.id} className={cn(columns, 'grid grid-cols-2 @min-[590px]:grid-cols-3 items-center gap-y-3 py-4 text-sm [overflow-wrap:anywhere]')}>
             <button type="button" className="col-span-2 @min-[590px]:col-span-1 flex items-center gap-2.5 text-left hover:text-accent"
               onClick={check} aria-haspopup="dialog" title="Открыть диагностику">
@@ -359,19 +375,12 @@ export function Proxies() {
         })}
       </ul>
     </section>}
-    {creating && loaded && !!servers.length && <ProxyEditor initial={initial} routes={routes.data ?? []} items={items} servers={servers} close={close}
-      ready={ready} saved={() => { resetFilters(); void refresh() }}/>}
-    {checking && selected && <ProxyCheckDialog proxy={selected.p} node={selected.node} path={selected.path}
-      shared={groups.get(portKey(selected.p))!} report={selected.report} offline={offline} close={close}/>}
-    {checking && !selected && list.isSuccess && <Dialog open title="Прокси не найден" onClose={close}>
-      <p className="text-sm text-sub">Доступ мог быть удалён. Проверьте список прокси.</p>
-    </Dialog>}
-    {!creating && !checking && selected && dialog?.mode === 'access' && (selected.report.running
+    {selected && dialog?.mode === 'access' && (selected.report.running
       ? <Access current={selected.p} close={close}/>
       : <Dialog open title="Подключение" onClose={close}><p>{offline ? 'Нет связи с панелью' : states[selected.p.state] ?? selected.p.state}</p></Dialog>)}
-    {!creating && !checking && selected && dialog?.mode === 'edit' && <ProxyEditor initial={selected.p.kind} editing={selected.p} routes={routes.data ?? []}
+    {selected && dialog?.mode === 'edit' && <ProxyEditor initial={selected.p.kind} editing={selected.p} routes={routes.data ?? []}
       items={items} servers={servers} close={close} ready={ready} saved={() => { close(); void refresh() }}/>}
-    {!creating && !checking && selected && dialog?.mode === 'delete' && <Dialog open title={'Удалить прокси «' + selected.p.name + '»?'} onClose={() => !action.isPending && close()}>
+    {selected && dialog?.mode === 'delete' && <Dialog open title={'Удалить прокси «' + selected.p.name + '»?'} onClose={() => !action.isPending && close()}>
       <p className="text-sm text-sub">После синхронизации устройства с этим ключом потеряют доступ. Другие ключи на том же порту сохранятся.</p>
       {action.error && <p role="alert" className="text-danger">{action.error.message}</p>}
       <div className="mt-6 flex justify-end gap-3">

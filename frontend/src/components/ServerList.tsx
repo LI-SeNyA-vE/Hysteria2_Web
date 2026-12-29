@@ -1,5 +1,5 @@
 import { ChevronRight, Server as ServerIcon, ScrollText } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
 import { isMain, roles, serverLink, serverTitle } from '@/lib/network'
 import type { Server } from '@/types'
 import { Badge } from './ui/badge'

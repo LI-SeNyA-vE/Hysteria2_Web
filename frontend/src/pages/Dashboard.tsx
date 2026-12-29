@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity, ArrowRight, ArrowUpCircle, Cable, CheckCircle2, ChevronRight, CircleAlert, Clock3, Earth, UserRoundX,
@@ -27,11 +27,11 @@ const addActions = [
 ]
 
 type Notice = { label: string, detail: string, to: string, tone: 'danger' | 'warning' | 'info' }
-function Notices({ items }: { items: Notice[] }) {
+function Notices({ items, close }: { items: Notice[], close?: () => void }) {
   return <div className="divide-y divide-line">
     {items.map(({ label, detail, to, tone }, i) => {
       const Icon = tone === 'danger' ? CircleAlert : tone === 'warning' ? TriangleAlert : to.startsWith('/users') ? UserRoundX : to.startsWith('/settings') ? ArrowUpCircle : Earth
-      return <Link key={to + i} to={to} className="incident flex items-center py-4 px-5 gap-3 hover:bg-elevated">
+      return <Link key={to + i} to={to} onClick={close} className="incident flex items-center py-4 px-5 gap-3 hover:bg-elevated">
         <span className={'grid size-9 shrink-0 place-items-center rounded-[10px] ' + (tone === 'danger' ? 'bg-danger/10 text-danger' : tone === 'warning' ? 'bg-warning/10 text-warning' : 'bg-accent/10 text-accent')}>
           <Icon size={18}/>
         </span>
@@ -185,8 +185,8 @@ export function Dashboard() {
       </section>
     </div>
     {dialog && <Dialog open title={dialog === 'add' ? 'Что добавить' : 'Требует внимания'} onClose={() => setDialog(undefined)}>
-      {dialog === 'alerts' ? <Notices items={notices}/> : addActions.map(({ label, icon: Icon, to }) =>
-        <Link key={to} to={to} className="nav-item py-3"><Icon className="text-accent" size={18}/>{label}<ChevronRight size={15} className="ml-auto"/></Link>)}
+      {dialog === 'alerts' ? <Notices items={notices} close={() => setDialog(undefined)}/> : addActions.map(({ label, icon: Icon, to }) =>
+        <Link key={to} to={to} onClick={() => setDialog(undefined)} className="nav-item py-3"><Icon className="text-accent" size={18}/>{label}<ChevronRight size={15} className="ml-auto"/></Link>)}
     </Dialog>}
   </div>
 }

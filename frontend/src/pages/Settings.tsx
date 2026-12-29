@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation } from 'react-router-dom'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { useLocation } from 'react-router-dom'
 import { ArrowRight, Download, ExternalLink, KeyRound, RefreshCw, Upload } from 'lucide-react'
 import { getServers, pushNodeUpdate } from '@/api/servers'
 import { checkUpdate, applyUpdate, getPanelVersion } from '@/api/update'

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { usePanelNavigate } from '@/lib/dialogNavigation'
+import { PanelLink as Link } from '@/components/layout/PanelLink'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   Cable, CircleUserRound, ChevronRight, GitBranch, KeyRound, LayoutGrid, Link2, LogOut,
   Menu, Moon, ScrollText, Search, Server, Settings2, Sun, Users, X,
@@ -50,7 +52,7 @@ function Finder({ close }: { close: () => void }) {
     ...(servers.data ?? []).map(s => ({ label: (s.displayName || s.name) + ' · ' + s.publicIp, to: '/servers?server=' + s.id, icon: Server })),
     ...(users.data ?? []).map(u => ({ label: u.name, to: '/users?user=' + u.id, icon: CircleUserRound })),
   ].filter(x => x.label.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 20)
-  const navigate = useNavigate()
+  const navigate = usePanelNavigate()
   return <Dialog open onClose={close} title="Поиск по панели">
     <input type="search" aria-label="Раздел, сервер или пользователь" className="control w-full"
       placeholder="Раздел, сервер или пользователь" value={query} onChange={e => setQuery(e.target.value)}
