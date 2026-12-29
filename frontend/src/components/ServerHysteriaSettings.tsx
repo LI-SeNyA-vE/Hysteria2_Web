@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
 import { ApiError } from '@/api/client'
-import { CertificateDNSFields } from '@/components/CertificateDNSFields'
-import { getCertificateDNS, getNodeConfig, saveNodeConfig, getServerACME, issueServerACME } from '@/api/servers'
+import { Link } from 'react-router-dom'
+import { getNodeConfig, saveNodeConfig, getServerACME } from '@/api/servers'
 import { getHysteriaStatus, installHysteria, reloadConfig, regenerateCert, startHysteria, stopHysteria } from '@/api/hysteria'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -136,7 +136,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
           <HysteriaTransportFields section={section} value={transport} onChange={transport => update({ transport })} hasBandwidthLimit={hasBandwidthLimit} />
         )}
       </fieldset>
-      {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} sni={baseline.sni} onChanged={onSaved} />}
+      {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} onChanged={onSaved} />}
       {(dirty || saved || save.isError || (section !== 'service' && section !== 'overview')) && (
         <div className="sticky -bottom-1 mt-6 border-t border-white/10 bg-[#18181f] py-3.5">
           {save.isError && <p role="alert" className="mb-3 text-[13px] text-danger">{save.error.message}</p>}
@@ -164,7 +164,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
   )
 }
 
-function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: string; sni: string; onChanged: () => void }) {
+function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string; onChanged: () => void }) {
   const local = server.role === 'main_node1'
   const entry = server.role === 'node1'
   const [copied, setCopied] = useState(false)
@@ -191,23 +191,6 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
   useEffect(() => {
     if (acmeState === 'active') void qc.invalidateQueries({ queryKey: ['node-config', server.id] })
   }, [acmeState, qc, server.id])
-  const identity = sni || server.publicIp
-  const [domainDraft, setDomainDraft] = useState<string | null>(null)
-  const domain = domainDraft ?? (entry ? '' : identity)
-  const fixedDomain = entry ? acme.data?.domain.split('.').slice(1).join('.') : acmeState === 'active' ? acme.data?.domain : undefined
-  const dnsDomain = (fixedDomain || domain).trim().toLowerCase()
-  const dns = useMutation({ mutationFn: (name: string) => getCertificateDNS(server.id, name) })
-  const current = dns.variables === dnsDomain
-  const checked = current && dns.data?.ok
-  const dnsFields = (
-    <CertificateDNSFields id={server.id} domain={dnsDomain} wildcard={entry}
-      result={current ? dns.data : undefined} pending={current && dns.isPending}
-      error={current ? dns.error?.message : undefined} check={() => dns.mutate(dnsDomain)} />
-  )
-  const issue = useMutation({
-    mutationFn: () => issueServerACME(server.id, domain.trim()),
-    onSuccess: data => { qc.setQueryData(acmeKey, data); onChanged() },
-  })
   const service = status.data
   const certificate = acme.data
   const expiresAt = certificate?.certExpiry ? new Date(certificate.certExpiry) : null
@@ -263,58 +246,13 @@ function ServiceAndTLS({ server, pin, sni, onChanged }: { server: Server; pin: s
           </div>
         )}
       </div>
-      {entry && (
-        <section className="space-y-3 border-t border-white/10 pt-4">
-          <h4 className="text-sm font-semibold text-text">Сертификаты входных узлов</h4>
-          {certificate?.domain ? (
-            <>
-              <p className="break-all font-mono text-sm text-text">{certificate.domain}</p>
-              {dnsFields}
-              {certificate.state === 'active' && !certificate.error && (
-                <p className="text-[13px] text-success">Автопродление включено. Обнови подписку или заново импортируй одиночную ссылку.</p>
-              )}
-              {certificate.state === 'issuing' && !certificate.error && <p role="status">Узел получает сертификат…</p>}
-            </>
-          ) : certificate && !certificate.error && (
-            <>
-              <p className="text-[13px] leading-relaxed text-sub">Одна настройка для всех текущих и новых узлов 1. Каждый узел получит свой сертификат Let's Encrypt. До включения обнови панели на узлах.</p>
-              <Input id="node-tls-zone" label="Поддомен для узлов" value={domain} placeholder="vpn.example.com"
-                tooltip="Выбери отдельный поддомен без звёздочки. После включения он закрепится за входными узлами."
-                onChange={event => { dns.reset(); issue.reset(); setDomainDraft(event.target.value) }} />
-              {dnsFields}
-              <p className="text-[13px] text-warning">При смене сертификата узел перезапустит Hysteria. Пользователям нужно будет обновить подписку или получить новую ссылку.</p>
-              <Button size="sm" variant="outline" type="button" loading={issue.isPending} disabled={!checked}
-                onClick={() => { if (window.confirm(`Закрепить ${domain.trim()} за всеми входными узлами и включить автоматический выпуск?`)) issue.mutate() }}>
-                Включить для всех входных узлов
-              </Button>
-              <p className="text-[12px] text-dim">Включая выпуск, ты принимаешь <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer" className="underline">условия Let's Encrypt</a>.</p>
-            </>
-          )}
-          {(issue.error || acme.error || certificate?.error) && <p role="alert" className="text-[13px] text-danger">{issue.error?.message ?? acme.error?.message ?? certificate?.error}</p>}
-        </section>
-      )}
-      {local && (
-        <section className="space-y-3 border-t border-white/10 pt-4">
-          <h4 className="text-sm font-semibold text-text">Выпуск сертификата Let's Encrypt</h4>
-          {acme.data?.state === 'active' ? (
-            <>
-              <p className="text-[13px] text-success">Автообновление включено для {acme.data.domain}.</p>
-              {dnsFields}
-            </>
-          ) : (
-            <>
-              <Input id="server-acme-domain" label="Домен для сертификата" value={domain} onChange={event => { dns.reset(); issue.reset(); setDomainDraft(event.target.value) }}
-                tooltip="Имя должно совпадать с адресом подключения или сохранённым SNI. Выпуск не меняет текущий сертификат до успешной проверки." />
-              {dnsFields}
-              <Button size="sm" variant="outline" type="button" loading={issue.isPending}
-                disabled={!checked || acme.data?.state === 'issuing' || !acme.data}
-                onClick={() => issue.mutate()}>
-                {acme.data?.state === 'issuing' ? 'Проверяем домен…' : 'Выпустить сертификат'}
-              </Button>
-              <p className="text-[12px] text-dim">Запуская выпуск, ты принимаешь <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer" className="underline">условия Let's Encrypt</a>.</p>
-            </>
-          )}
-          {(issue.error || acme.error || acme.data?.error) && <p role="alert" className="text-[13px] text-danger">{issue.error?.message ?? acme.error?.message ?? acme.data?.error}</p>}
+      {(entry || local) && (
+        <section className="space-y-2 border-t border-white/10 pt-4 text-sm">
+          {certificate?.domain && <p className="break-all text-sub">{certificate.domain}</p>}
+          {certificate?.state === 'active' && !certificate.error && <p className="text-success">Автопродление включено</p>}
+          {certificate?.state === 'issuing' && !certificate.error && <p role="status">Выпускаем сертификат…</p>}
+          {(acme.error || certificate?.error) && <p role="alert" className="text-danger">{acme.error?.message ?? certificate?.error}</p>}
+          <Link className="inline-block text-accent hover:underline" to={entry ? '/#node-domains' : '/#main-domain'}>Домен и сертификаты на главной →</Link>
         </section>
       )}
       {(status.isError || action.isError) && <p role="alert" className="text-[13px] text-danger">{action.error?.message ?? status.error?.message}</p>}

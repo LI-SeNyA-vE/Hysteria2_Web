@@ -32,7 +32,7 @@ function DNSValue({ label, value }: { label: string; value: string }) {
 }
 
 interface Props {
-  id: number
+  id: number | 'nodes'
   domain: string
   wildcard: boolean
   result?: CertificateDNS
@@ -51,7 +51,7 @@ export function CertificateDNSFields({ id, domain, wildcard, result, pending, er
   return (
     <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.025] p-4 text-[13px] leading-relaxed text-sub">
       <h5 className="font-medium text-text">DNS у регистратора</h5>
-      <p>Добавь запись для {wildcard ? 'всех входных узлов' : 'домена панели'}. {wildcard && 'Укажи IP Main, даже если настраиваешь другой сервер.'} TTL оставь по умолчанию.</p>
+      <p>Добавь запись для {wildcard ? 'всех входных узлов' : 'домена панели'}. {wildcard && 'Запись должна вести на Main.'} TTL оставь по умолчанию.</p>
       {valid ? (
         <>
           <dl className="space-y-1">
@@ -61,7 +61,7 @@ export function CertificateDNSFields({ id, domain, wildcard, result, pending, er
           {suffix.includes('.') && <p className="break-words">Если регистратор сам добавляет <code>.{suffix}</code>, в поле имени введи <code className="text-text">{name.slice(0, -suffix.length - 1)}</code>.</p>}
           {addresses.length > 1 && <p>Достаточно одной записи. Добавляй AAAA, только если Main доступен по IPv6.</p>}
         </>
-      ) : <p className="text-text">Введи {wildcard ? 'поддомен без *' : 'домен'} выше, чтобы увидеть готовую запись.</p>}
+      ) : <p className="text-text">Укажи имя без протокола и порта, например {wildcard ? '*.vpn.example.com' : 'panel.example.com'}.</p>}
       {info.isPending && !result && <p>Определяем адрес Main…</p>}
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <Button type="button" size="sm" variant="outline" disabled={!valid || pending} loading={pending} onClick={check}>

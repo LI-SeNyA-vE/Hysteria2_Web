@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Activity, Users, HardDrive, Clock, Play, Square, Download, RefreshCw, ArrowUpCircle, ExternalLink } from 'lucide-react'
+import { DomainSettingsCard } from '@/components/DomainSettingsCard'
 import { getStats } from '@/api/servers'
 import { startHysteria, stopHysteria, installHysteria, reloadConfig } from '@/api/hysteria'
 import { checkUpdate, applyUpdate } from '@/api/update'
@@ -168,6 +169,8 @@ export function Dashboard() {
         />
       </div>
 
+      <DomainSettingsCard />
+
       {/* Hysteria2 */}
       <div className="rounded-2xl" style={{ ...CARD_STYLE, marginBottom: 20 }}>
         <div className="px-7 py-5 flex items-center justify-between"
@@ -244,7 +247,7 @@ export function Dashboard() {
             <p className="text-[12px] font-semibold text-dim uppercase tracking-[0.06em]" style={{ marginBottom: 18 }}>С чего начать</p>
             <ol className="space-y-4">
               {[
-                ['Настройки', 'Установите Hysteria2 и настройте порт и obfs'],
+                ['Домен и сертификаты', 'Проверьте DNS и включите автоматический выпуск на этой странице'],
                 ['Пользователи', 'Создайте первого пользователя — пароль генерируется автоматически'],
                 ['Подписки', 'Создайте подписку и передайте base64-ссылку клиенту'],
               ].map(([section, desc], i) => (

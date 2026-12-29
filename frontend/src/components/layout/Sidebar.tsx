@@ -4,7 +4,7 @@ import { getPanelVersion } from '@/api/update'
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Server, Users, Link2,
+  LayoutDashboard, Server, Users, Link2, Cable,
   GitBranch, KeyRound, LogOut, Zap, ScrollText,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -14,6 +14,7 @@ const NAV = [
   { to: '/servers',       icon: Server,          label: 'Серверы'       },
   { to: '/users',         icon: Users,           label: 'Пользователи'  },
   { to: '/subscriptions', icon: Link2,           label: 'Подписки'      },
+  { to: '/proxies',       icon: Cable,           label: 'Прокси'        },
   { to: '/cascade',       icon: GitBranch,       label: 'Маршруты трафика' },
   { to: '/logs',          icon: ScrollText,      label: 'Логи'          },
 ]

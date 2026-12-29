@@ -16,6 +16,7 @@ const router = createBrowserRouter([
     children: [
       { index: true,                  element: <Dashboard />    },
       { path: 'servers',              element: <Servers />      },
+      { path: 'proxies',              lazy: async () => ({ Component: (await import('@/pages/Proxies')).Proxies })      },
       { path: 'users',                element: <Users />        },
       { path: 'subscriptions',        element: <Subscriptions /> },
       { path: 'cascade',              element: <Cascade />      },

@@ -40,5 +40,18 @@ export interface CertificateDNS {
   message: string
 }
 
-export const getCertificateDNS = (id: number, domain = '') =>
-  apiFetch<CertificateDNS>(`/servers/${id}/tls/dns?domain=${encodeURIComponent(domain)}`)
+export const getCertificateDNS = (id: number | 'nodes', domain = '') => {
+  const path = id === 'nodes' ? '/domains/nodes/dns' : `/servers/${id}/tls/dns`
+  return apiFetch<CertificateDNS>(`${path}?domain=${encodeURIComponent(domain)}`)
+}
+
+export interface DomainSettings {
+  mainId: number
+  main?: ServerACMEStatus
+  domain: string
+  suggested: string
+  zone: string
+}
+export const getDomains = () => apiFetch<DomainSettings>('/domains')
+export const enableNodeTLS = (domain: string) =>
+  apiFetch<DomainSettings>('/domains/nodes', { method: 'POST', body: JSON.stringify({ domain }) })
