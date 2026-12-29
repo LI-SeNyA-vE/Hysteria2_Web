@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cable, Plus, Send, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { ApiError } from '@/api/client'
-import { createProxy, getAccess, getProxies, updateProxy, type Protocol } from '@/api/proxies'
+import { createProxy, getAccess, getProxies, updateProxy, type Protocol, type ProxyInfo } from '@/api/proxies'
 import { getServers } from '@/api/servers'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -18,6 +18,26 @@ const states: Record<string, string> = {
   expired: 'Срок истёк', limit: 'Лимит исчерпан', disabled: 'Отключён', linux: 'Нужен Linux',
   address: 'Проверьте адрес и TLS', error: 'Ошибка запуска',
 }
+const firewallStates: Record<string, string> = {
+  ufw: 'UFW разрешает порт', firewalld: 'firewalld разрешает порт',
+  pending: 'Проверяем фаервол', manual: 'Ручное управление на сервере',
+  inactive: 'UFW и firewalld не активны', existing: 'Сохранены правила администратора',
+  error: 'Ошибка фаервола · проверьте логи', ambiguous: 'Несколько фаерволов или зон · правила сохранены',
+}
+
+function PortStatus({ proxy: p, main }: { proxy: ProxyInfo, main: boolean }) {
+  const fresh = p.checked && Date.now() - Date.parse(p.checked) < 150000
+  const from = main ? 'с ноды' : 'с Main'
+  const state = p.autoFirewall ? (firewallStates[p.firewall ?? ''] ?? 'Обновите агент для автонастройки') : 'Ручная настройка порта'
+  return <div className="text-sm text-sub mt-1">
+    <span>{state} · </span>
+    {fresh ? <span title={new Date(p.checked!).toLocaleString('ru')} className={p.reachable ? 'text-emerald-400' : 'text-amber-300'}>
+      {p.reachable ? 'TCP доступен ' : 'TCP недоступен '}{from}
+    </span> : <span>Нет свежей проверки {from}</span>}
+    {fresh && !p.reachable && <p className="text-amber-300">Проверьте входящий TCP {p.port} у хостинга и ограничения по IP.</p>}
+  </div>
+}
+
 const label = (s: Server) => s.displayName || (s.name === 'main' ? 'Main' : s.name)
 const selectStyle = 'block w-full mt-2 rounded-xl bg-[#24242d] p-3 text-text border border-white/10'
 
@@ -54,8 +74,25 @@ export function Proxies() {
             </div>
             <p className="text-sub mt-2 text-sm break-all">{protocols[p.kind]} · {node && label(node)} · {p.host || '—'} · TCP {p.port}</p>
             <p className="text-sub mt-1 text-sm">{formatBytes(p.used / 2 ** 30)} / {p.limit ? formatBytes(p.limit / 2 ** 30) : '∞'} · {p.expires ? 'До ' + new Date(p.expires).toLocaleString('ru') : 'Бессрочно'}</p>
+            {p.state === 'running' && <PortStatus proxy={p} main={node?.name === 'main'}/>}
+            <label className="mt-2 flex gap-2 items-center text-sm text-sub">
+              <input type="checkbox" className="accent-violet-500" checked={p.autoFirewall} disabled={action.isPending}
+                onChange={e => {
+                  const autoFirewall = e.target.checked
+                  if (confirm(autoFirewall ? 'Разрешить входящие подключения к TCP ' + p.port + ' для всех IP при запуске прокси?' : 'Убрать правило панели и перейти на ручное управление? Доступ к прокси может прерваться.'))
+                    action.mutate({ id: p.id, change: { autoFirewall } })
+                }}/>
+              Настраивать фаервол автоматически
+            </label>
           </div>
           <div className="flex flex-wrap gap-2">
+            {(!p.enabled || p.state === 'busy') && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => {
+              const value = prompt('Новый TCP-порт от 1024 до 65535. Понадобится обновить настройки в приложении.', String(p.alternative || p.port))
+              if (!value) return
+              const port = Number(value)
+              if (!Number.isInteger(port) || port < 1024 || port > 65535) return alert('Допустимые порты от 1024 до 65535')
+              action.mutate({ id: p.id, change: { port } })
+            }}>Изменить порт</Button>}
             {p.state === 'busy' && !!p.alternative && <Button size="sm" disabled={action.isPending} onClick={() => action.mutate({ id: p.id, change: { port: p.alternative! } })}>Выбрать {p.alternative}</Button>}
             <Button size="sm" disabled={p.state !== 'running'} onClick={() => setAccess(p.id)}>Подключить</Button>
             {!['expired', 'limit'].includes(p.state) && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => action.mutate({ id: p.id, change: { enabled: !p.enabled } })}>{p.enabled ? 'Отключить' : 'Включить'}</Button>}
@@ -88,7 +125,7 @@ function Create({ servers, close, saved }: { servers: Server[], close: () => voi
     <form className="grid gap-4 text-sm text-sub" onSubmit={e => {
       e.preventDefault()
       const data = new FormData(e.currentTarget)
-      if (node) create.mutate({ name: String(data.get('name')), kind, serverId: node.id, port: Number(port), days: Number(data.get('days')), limitGB: Number(data.get('limit')) })
+      if (node) create.mutate({ name: String(data.get('name')), kind, autoFirewall: data.has('autoFirewall'), serverId: node.id, port: Number(port), days: Number(data.get('days')), limitGB: Number(data.get('limit')) })
     }}>
       <label>Название<Input className="mt-2" required name="name" maxLength={80} placeholder="Например, Telegram для семьи"/></label>
       <label>Тип прокси<select className={selectStyle} value={kind} onChange={e => {
@@ -103,7 +140,11 @@ function Create({ servers, close, saved }: { servers: Server[], close: () => voi
         {servers.filter(s => kind !== 'https' || s.name === 'main').map(s => <option key={s.id} value={s.id} disabled={!s.supportsProxies}>{label(s)} · {s.publicIp}{!s.supportsProxies && ' · обновите агент'}</option>)}
       </select></label>
       <label>Порт TCP<Input type="number" className="mt-2" required min={1024} max={65535} value={port} onChange={e => { setPort(e.target.value); create.reset() }}/></label>
-      <p>Разрешите входящие подключения к этому порту в файрволе сервера и у провайдера.</p>
+      <label className="flex items-center gap-2 text-text">
+        <input type="checkbox" className="accent-violet-500" name="autoFirewall" defaultChecked/>
+        Настраивать фаервол автоматически
+      </label>
+      <p>Панель разрешит TCP-порт для всех IP в активном UFW или firewalld и уберёт своё правило при остановке. Ограничения сервера и хостинга сохраняются.</p>
       <div className="grid grid-cols-2 gap-3">
         <label>Срок, дней<Input type="number" name="days" className="mt-2" min="0" max="3650" defaultValue="0"/></label>
         <label>Трафик, ГиБ<Input type="number" name="limit" className="mt-2" min="0" max="1000000" defaultValue="0"/></label>
