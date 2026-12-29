@@ -93,7 +93,7 @@ func (s *Server) saveProxyPort(w http.ResponseWriter, r *http.Request) {
 }
 
 func pendingProxy() map[string]any {
-	return map[string]any{"state": "pending", "alternative": 0, "reported": nil, "firewall": "", "checked": nil, "reachable": false}
+	return map[string]any{"state": "pending", "detail": "", "alternative": 0, "reported": nil, "firewall": "", "checked": nil, "reachable": false}
 }
 
 // Caller holds ProxyMu. A server may have several historical ports of the

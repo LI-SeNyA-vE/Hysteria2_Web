@@ -20,13 +20,15 @@ import (
 )
 
 type Report struct {
-	Revision    uint   `json:"revision,omitempty"`
-	Firewall    string `json:"firewall,omitempty"`
-	ID          uint   `json:"id"`
-	Port        int    `json:"port"`
-	Used        int64  `json:"used"`
-	State       string `json:"state"`
-	Alternative int    `json:"alternative,omitempty"`
+	Revision       uint   `json:"revision,omitempty"`
+	Firewall       string `json:"firewall,omitempty"`
+	ID             uint   `json:"id"`
+	Port           int    `json:"port"`
+	Used           int64  `json:"used"`
+	State          string `json:"state"`
+	BusyReason     string `json:"busyReason,omitempty"`
+	TelegramStatus string `json:"telegramStatus,omitempty"`
+	Alternative    int    `json:"alternative,omitempty"`
 }
 type Manager struct {
 	route       func(uint, uint) string
@@ -41,17 +43,23 @@ type Manager struct {
 	cert        func() (*tls.Certificate, error)
 }
 type task struct {
-	cfg           models.AppProxy
-	ctx           context.Context
-	cancel        context.CancelFunc
-	budget        sync.Mutex // Serialize limit edits with byte reservations.
-	used          atomic.Int64
-	endpoint      *endpoint
-	route         func(uint, uint) string
-	telegramMu    sync.RWMutex
-	telegramProxy *mtglib.Proxy
-	state         string
-	alternative   int
+	cfg              models.AppProxy
+	ctx              context.Context
+	cancel           context.CancelFunc
+	budget           sync.Mutex // Serialize limit edits with byte reservations.
+	used             atomic.Int64
+	endpoint         *endpoint
+	route            func(uint, uint) string
+	telegramMu       sync.RWMutex
+	telegramProxy    *mtglib.Proxy
+	telegramActivity telegramActivity
+	state            string
+	conflict         portConflict
+}
+
+type portConflict struct {
+	reason      string
+	alternative int
 }
 
 func New(ctx context.Context, cert func() (*tls.Certificate, error), routes ...func(uint, uint) string) *Manager {
@@ -141,10 +149,17 @@ func (m *Manager) Reports() []Report {
 		if status == "running" && t.cfg.ExitID != 0 && (t.route == nil || t.route(t.cfg.RouteID, t.cfg.ExitID) == "") {
 			status = "route"
 		}
-		out = append(out, Report{
+		report := Report{
 			ID: id, Revision: t.cfg.Revision, Port: t.cfg.Port, Used: t.used.Load(),
-			Firewall: state, State: status, Alternative: t.alternative,
-		})
+			Firewall: state, State: status,
+		}
+		if status == "busy" {
+			report.BusyReason, report.Alternative = t.conflict.reason, t.conflict.alternative
+		}
+		if status == "running" && t.cfg.Kind == "mtproto" {
+			report.TelegramStatus = t.telegramActivity.status(time.Now())
+		}
+		out = append(out, report)
 	}
 	return out
 }
@@ -186,7 +201,13 @@ func (m *Manager) apply(list []models.AppProxy, start func(*task) error) {
 			next[id] = p
 		}
 	}
-	busy := make(map[int]int)
+	// A mismatched protocol cannot join an existing listener. Its failure
+	// must not block other accounts of the listener's own protocol.
+	type group struct {
+		port int
+		kind string
+	}
+	busy := make(map[group]portConflict)
 	for id, p := range next {
 		if m.tasks[id] != nil || !p.Enabled {
 			continue
@@ -203,21 +224,29 @@ func (m *Manager) apply(list []models.AppProxy, start func(*task) error) {
 			t.stop("linux")
 			continue
 		}
-		if alternative, ok := busy[p.Port]; ok {
-			t.alternative = alternative
-			t.stop("busy")
-			continue
-		}
-		if err := start(t); err != nil {
-			if errors.Is(err, errPort) {
-				t.alternative = m.suggestTCP(p.Port, taken)
-				busy[p.Port] = t.alternative
-				taken[t.alternative] = true
-				t.stop("busy")
-			} else {
+		key := group{p.Port, p.Kind}
+		conflict, found := busy[key]
+		if !found {
+			err := start(t)
+			switch {
+			case err == nil:
+				continue
+			case errors.Is(err, errReserved):
+				conflict.reason = "reserved"
+			case errors.Is(err, syscall.EADDRINUSE):
+				conflict.reason = "in_use"
+			case errors.Is(err, errProtocol):
+				conflict.reason = "protocol"
+			default:
 				t.stop("error")
+				continue
 			}
+			conflict.alternative = m.suggestTCP(p.Port, taken)
+			busy[key] = conflict
+			taken[conflict.alternative] = true
 		}
+		t.conflict = conflict
+		t.stop("busy")
 	}
 }
 
@@ -239,7 +268,7 @@ func (t *task) keep(p models.AppProxy, now time.Time) bool {
 			t.stop(reason)
 		} else {
 			t.state = reason
-			t.alternative = 0
+			t.conflict = portConflict{}
 		}
 		return true
 	}
@@ -269,7 +298,10 @@ func (m *Manager) suggestTCP(port int, taken map[int]bool) int {
 	return 0
 }
 
-var errPort = errors.New("port unavailable")
+var (
+	errReserved = errors.New("port reserved for a local service")
+	errProtocol = errors.New("port belongs to another proxy protocol")
+)
 
 // Membership is protected by Manager.mu. A listener survives individual revocations.
 type endpoint struct {
@@ -285,7 +317,11 @@ func (m *Manager) start(t *task) error {
 		return errors.New("invalid proxy")
 	}
 	if m.reserved[p.Port] {
-		return errPort
+		return errReserved
+	}
+	e := m.endpoints[p.Port]
+	if e != nil && e.kind != p.Kind {
+		return errProtocol
 	}
 	switch p.Kind {
 	case "mtproto":
@@ -309,12 +345,8 @@ func (m *Manager) start(t *task) error {
 	default:
 		return errors.New("invalid protocol")
 	}
-	e := m.endpoints[p.Port]
 	if e == nil {
 		ln, err := net.Listen("tcp", ":"+strconv.Itoa(p.Port))
-		if errors.Is(err, syscall.EADDRINUSE) {
-			return errPort
-		}
 		if err != nil {
 			return err
 		}
@@ -324,9 +356,6 @@ func (m *Manager) start(t *task) error {
 		e = &endpoint{Listener: ln, owner: m, kind: p.Kind, members: map[*task]bool{}}
 		m.endpoints[p.Port] = e
 		go e.run()
-	}
-	if e.kind != p.Kind {
-		return errPort
 	}
 	e.members[t] = true
 	t.endpoint = e

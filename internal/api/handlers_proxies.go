@@ -80,6 +80,9 @@ func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 		case now.Sub(*p.Reported) > 90*time.Second:
 			p.State = "offline"
 		}
+		if p.State != "busy" && p.State != "running" {
+			p.Detail = ""
+		}
 		result = append(result, proxyView{p, host})
 	}
 	writeJSON(w, 200, result)

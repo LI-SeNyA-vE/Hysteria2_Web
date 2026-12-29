@@ -40,9 +40,26 @@ func (r *Registry) saveReports(server uint, reports []appproxy.Report) {
 	}
 }
 
+// Only known codes can reach the admin UI. Older agents omit both fields.
+func proxyDetail(kind string, report appproxy.Report) string {
+	if report.State == "busy" {
+		switch report.BusyReason {
+		case "reserved", "in_use", "protocol":
+			return report.BusyReason
+		}
+	}
+	if report.State == "running" && kind == "mtproto" {
+		switch report.TelegramStatus {
+		case "answered", "idle", "connecting", "rejected", "incomplete", "dial_failed", "silent":
+			return report.TelegramStatus
+		}
+	}
+	return ""
+}
+
 func applyReports(tx *gorm.DB, server uint, reports []appproxy.Report) error {
 	var rows []models.AppProxy
-	if err := tx.Select("id", "port", "enabled", "revision", "port_retries").Where("server_id=?", server).Find(&rows).Error; err != nil {
+	if err := tx.Select("id", "kind", "port", "enabled", "revision", "port_retries").Where("server_id=?", server).Find(&rows).Error; err != nil {
 		return err
 	}
 	byID := map[uint]models.AppProxy{}
@@ -98,6 +115,7 @@ func applyReports(tx *gorm.DB, server uint, reports []appproxy.Report) error {
 				v.Alternative = 0
 			}
 			updates["firewall"], updates["state"], updates["alternative"], updates["reported"] = v.Firewall, v.State, v.Alternative, now
+			updates["detail"] = proxyDetail(p.Kind, v)
 		}
 		if err := tx.Model(&models.AppProxy{}).Where("id=? AND server_id=? AND port=?", v.ID, server, v.Port).Updates(updates).Error; err != nil {
 			return err
@@ -118,7 +136,7 @@ func applyReports(tx *gorm.DB, server uint, reports []appproxy.Report) error {
 			}
 		}
 		updates := map[string]any{"port": alternative, "port_retries": gorm.Expr("port_retries - 1"),
-			"state": "pending", "alternative": 0, "reported": nil, "checked": nil, "reachable": false, "firewall": ""}
+			"state": "pending", "detail": "", "alternative": 0, "reported": nil, "checked": nil, "reachable": false, "firewall": ""}
 		if err := tx.Model(&models.AppProxy{}).Where("server_id=? AND port=?", server, port).Updates(updates).Error; err != nil {
 			return err
 		}

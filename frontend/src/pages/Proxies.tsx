@@ -30,6 +30,37 @@ const firewallStates: Record<string, string> = {
   error: 'Ошибка фаервола · проверьте логи', ambiguous: 'Несколько фаерволов или зон · правила сохранены',
 }
 
+const telegramStates: Record<string, string> = {
+  idle: 'Нет активности с этим ключом за 2 мин',
+  connecting: 'Подключение к Telegram…',
+  answered: 'Telegram ответил за последние 2 мин',
+  rejected: 'Прокси отклонил подключение · проверьте время на устройстве',
+  incomplete: 'Клиент не завершил подключение',
+  dial_failed: 'Не удалось подключиться к Telegram',
+  silent: 'От Telegram пока нет ответа',
+}
+
+function TelegramStatus({ proxy: p }: { proxy: ProxyInfo }) {
+  if (p.kind !== 'mtproto' || p.state !== 'running' || !p.detail || !telegramStates[p.detail]) return null
+  const tone = p.detail === 'answered' ? 'text-success'
+    : ['idle', 'connecting'].includes(p.detail) ? 'text-sub' : 'text-warning'
+  return <p className={`mt-1 text-xs ${tone}`} title={p.reported && 'Отчёт сервера за ' + new Date(p.reported).toLocaleTimeString('ru')}>
+    {telegramStates[p.detail]}
+  </p>
+}
+
+function BusyStatus({ proxy: p }: { proxy: ProxyInfo }) {
+  const reason = p.detail === 'reserved' ? 'зарезервирован для служб панели'
+    : p.detail === 'protocol' ? 'используется другим протоколом'
+    : p.detail === 'in_use' ? 'уже прослушивается на сервере' : 'недоступен на сервере'
+  return <div className="mt-1 text-xs text-sub">
+    <p>TCP {p.port} {reason}</p>
+    <Link className="block mt-1 text-indigo-300 hover:underline" to={portSettings(p.serverId, p.port)}>
+      {p.alternative ? `Выбрать другой порт · TCP ${p.alternative}` : 'Выбрать другой порт'}
+    </Link>
+  </div>
+}
+
 function PortStatus({ proxy: p, main }: { proxy: ProxyInfo, main: boolean }) {
   const fresh = p.checked && Date.now() - Date.parse(p.checked) < 150000
   const from = main ? 'с ноды' : 'с Main'
@@ -132,7 +163,8 @@ export function Proxies() {
                 </td>
                 <td className="px-4 py-5">
                   <Badge dot variant={running ? 'success' : p.state === 'disabled' ? 'muted' : p.state === 'pending' ? 'warning' : 'danger'}>{states[p.state] ?? p.state}</Badge>
-                  {p.state === 'busy' && <Link className="block mt-1 text-xs text-indigo-300 hover:underline" to={portSettings(p.serverId, p.port)}>Выбрать другой порт</Link>}
+                  {p.state === 'busy' && <BusyStatus proxy={p}/>}
+                  <TelegramStatus proxy={p}/>
                   {running && <PortStatus proxy={p} main={node?.name === 'main'}/>}
                 </td>
                 <td className="pl-2 pr-6 py-5">
@@ -155,7 +187,7 @@ export function Proxies() {
     </>}
     {creating && <ProxyEditor initial={creating} routes={routes.data ?? []} items={items} servers={servers} close={() => setCreating(undefined)} saved={refresh}/>}
     {selected && dialog?.mode === 'access' && (selected.state === 'running'
-      ? <Access id={selected.id} close={close}/>
+      ? <Access current={selected} close={close}/>
       : <Dialog open title="Подключение" onClose={close}><p>{states[selected.state] ?? selected.state}</p></Dialog>)}
     {selected && dialog?.mode === 'edit' && <ProxyEditor initial={selected.kind} editing={selected} routes={routes.data ?? []} items={items} servers={servers} close={close} saved={refresh}/>}
     {selected && dialog?.mode === 'delete' && <Dialog open title={'Удалить прокси «' + selected.name + '»?'} onClose={close}>
@@ -286,7 +318,8 @@ function ProxyEditor({ initial, editing, servers, routes, items, close, saved }:
   </Dialog>
 }
 
-function Access({ id, close }: { id: number, close: () => void }) {
+function Access({ current, close }: { current: ProxyInfo, close: () => void }) {
+  const id = current.id
   const { data: p, error } = useQuery({ queryKey: ['proxy-access', id], queryFn: () => getAccess(id), gcTime: 0, retry: false })
   const [status, setStatus] = useState('')
   const copy = (value: string) => copyToClipboard(value).then(() => setStatus('Скопировано'), () => setStatus('Не удалось скопировать'))
@@ -298,6 +331,8 @@ function Access({ id, close }: { id: number, close: () => void }) {
       {telegram ? <>
         <QRCodeSVG className="mx-auto bg-white p-3 rounded-xl w-full max-w-[280px] h-auto" size={280} value={link} marginSize={4}/>
         <p>Отсканируйте код камерой телефона или отправьте ссылку. В Telegram подтвердите подключение.</p>
+        <p className="text-xs text-sub">У нескольких прокси может совпадать адрес и порт. Если вы пересоздали доступ, импортируйте новую ссылку с ключом.</p>
+        <TelegramStatus proxy={current}/>
         <Button onClick={() => copy(link)}>Скопировать ссылку Telegram</Button>
       </> : <>
         <Warning kind={p.kind}/>

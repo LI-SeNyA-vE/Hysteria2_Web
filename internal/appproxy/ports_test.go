@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/9seconds/mtg/v2/mtglib"
+
 	"hysteria2-web/internal/models"
 	"hysteria2-web/internal/portcheck"
 )
@@ -42,7 +44,7 @@ func TestBusyPortSharedSuggestion(t *testing.T) {
 			t.Fatalf("suggested reserved or busy TCP port %d", alt)
 		}
 		for _, r := range reports {
-			if r.State != "busy" || r.Alternative != alt || r.Revision != 7 {
+			if r.State != "busy" || r.BusyReason != "reserved" || r.Alternative != alt || r.Revision != 7 {
 				t.Fatalf("inconsistent busy report: %+v", r)
 			}
 		}
@@ -51,6 +53,81 @@ func TestBusyPortSharedSuggestion(t *testing.T) {
 			t.Fatal(err)
 		}
 		probe.Close()
+	}
+}
+
+func TestPortConflictReasonsByProtocol(t *testing.T) {
+	ln := loopbackListener(t)
+	port := ln.Addr().(*net.TCPAddr).Port
+	m := &Manager{ctx: t.Context(), endpoints: map[int]*endpoint{}, tasks: map[uint]*task{}}
+	defer m.Apply(nil)
+	// Exhaust the suggestion window so this test only binds on loopback.
+	for i := 1; i <= 100; i++ {
+		m.ReserveTCP(1024 + (port-1024+i)%(65536-1024))
+	}
+	var list []models.AppProxy
+	for i, kind := range []string{"http", "socks5", "mtproto", "http", "mtproto", "socks5"} {
+		p := models.AppProxy{ID: uint(i + 1), Enabled: true, Port: port, Kind: kind, Login: "user", Secret: "test"}
+		if kind == "mtproto" {
+			p.Secret = mtglib.GenerateSecret("example.org").Hex()
+		}
+		list = append(list, p)
+	}
+	m.apply(list, func(*task) error {
+		other, err := net.Listen("tcp4", ln.Addr().String())
+		if err == nil {
+			other.Close()
+			t.Fatal("duplicate loopback bind succeeded")
+		}
+		return err
+	})
+	for _, r := range m.Reports() {
+		if r.State != "busy" || r.BusyReason != "in_use" || r.TelegramStatus != "" {
+			t.Fatalf("unexpected bind conflict report: %+v", r)
+		}
+	}
+
+	// The same port now has an MTProto listener. Even if another protocol
+	// runs first in the map iteration, both Telegram accounts can join it.
+	e := &endpoint{Listener: ln, owner: m, kind: "mtproto", members: map[*task]bool{}}
+	m.endpoints[port] = e
+	starts := map[string]int{}
+	m.apply(list, func(a *task) error {
+		starts[a.cfg.Kind]++
+		return m.start(a)
+	})
+	if starts["http"] != 1 || starts["socks5"] != 1 || starts["mtproto"] != 2 || len(e.members) != 2 {
+		t.Fatalf("unexpected starts %v, members %d", starts, len(e.members))
+	}
+	reports := m.Reports()
+	if len(reports) != len(list) {
+		t.Fatalf("got %d reports, want %d", len(reports), len(list))
+	}
+	for _, r := range reports {
+		if list[r.ID-1].Kind == e.kind {
+			if r.State != "running" || r.BusyReason != "" || r.TelegramStatus != "idle" {
+				t.Fatalf("compatible account blocked: %+v", r)
+			}
+		} else if r.State != "busy" || r.BusyReason != "protocol" || r.TelegramStatus != "" {
+			t.Fatalf("unexpected protocol conflict report: %+v", r)
+		}
+	}
+
+	past := time.Now().Add(-time.Hour)
+	list[0].Expires = &past
+	list[2].RouteID, list[2].ExitID = 2, 3
+	m.apply(list, m.start)
+	for _, r := range m.Reports() {
+		switch r.ID {
+		case list[0].ID:
+			if r.State != "expired" || r.BusyReason != "" || r.Alternative != 0 {
+				t.Fatalf("stale conflict after expiry: %+v", r)
+			}
+		case list[2].ID:
+			if r.State != "route" || r.TelegramStatus != "" || r.BusyReason != "" {
+				t.Fatalf("unexpected activity with missing route: %+v", r)
+			}
+		}
 	}
 }
 

@@ -35,6 +35,7 @@ type AppProxy struct {
 	Limit       int64      `json:"limit"`
 	Used        int64      `json:"used"`
 	State       string     `json:"state"`
+	Detail      string     `json:"detail,omitempty"`
 	Alternative int        `json:"alternative,omitempty"`
 	Reported    *time.Time `json:"reported,omitempty"`
 }

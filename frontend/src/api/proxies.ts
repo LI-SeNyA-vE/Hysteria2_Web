@@ -22,6 +22,8 @@ export interface ProxyInfo {
   kind: Protocol
   port: number
   state: string
+  detail?: string
+  reported?: string
   autoFirewall: boolean
   firewall?: string
   checked?: string

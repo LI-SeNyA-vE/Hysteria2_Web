@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/9seconds/mtg/v2/essentials"
 	"github.com/9seconds/mtg/v2/mtglib"
 	"hysteria2-web/internal/models"
 )
@@ -77,6 +78,72 @@ func TestTelegramConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy.Shutdown()
+}
+
+type deadlineNetwork struct {
+	mtglib.Network
+	deadline time.Time
+}
+
+func (n *deadlineNetwork) DialContext(ctx context.Context, _, _ string) (essentials.Conn, error) {
+	n.deadline, _ = ctx.Deadline()
+	return nil, net.ErrClosed
+}
+
+func TestTelegramActivity(t *testing.T) {
+	a := &task{ctx: t.Context()}
+	activity := &a.telegramActivity
+	check := func(at time.Time, want string) {
+		t.Helper()
+		if got := activity.status(at); got != want {
+			t.Fatalf("telegram status = %s, want %s", got, want)
+		}
+	}
+	now := time.Now()
+	check(now, "idle")
+	activity.Send(t.Context(), mtglib.NewEventStart("a", nil))
+	check(time.Now(), "connecting")
+	check(now.Add(time.Minute), "incomplete")
+	activity.Send(t.Context(), mtglib.NewEventDomainFronting("a"))
+	check(time.Now(), "rejected")
+
+	base := &deadlineNetwork{}
+	n := telegramNet{base, a}
+	if _, err := n.Dial("tcp4", "test"); err == nil || base.deadline.IsZero() || time.Until(base.deadline) > telegramDialTimeout {
+		t.Fatal("expected a bounded DC dial")
+	}
+	check(time.Now(), "dial_failed")
+	activity.Send(t.Context(), mtglib.NewEventConnectedToDC("b", nil, 2))
+	activity.Send(t.Context(), mtglib.NewEventTraffic("b", 128, false))
+	check(now.Add(time.Minute), "silent")
+	activity.Send(t.Context(), mtglib.NewEventTraffic("b", 128, true))
+	activity.Send(t.Context(), mtglib.NewEventStart("c", nil))
+	check(time.Now(), "answered")
+	check(now.Add(3*time.Minute), "idle")
+}
+
+func TestTelegramSOCKSDeadline(t *testing.T) {
+	ln := loopbackListener(t)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// Accept the greeting but never confirm CONNECT.
+		if _, err := io.ReadFull(c, make([]byte, 3)); err == nil {
+			c.Write([]byte{5, 0})
+			io.Copy(io.Discard, c)
+		}
+	}()
+	a := &task{cfg: models.AppProxy{RouteID: 2, ExitID: 3}, route: func(uint, uint) string { return ln.Addr().String() }}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := (telegramNet{task: a}).DialContext(ctx, "tcp4", "192.0.2.1:443")
+	if err == nil || time.Since(start) > 2*time.Second || a.telegramActivity.status(time.Now()) != "dial_failed" {
+		t.Fatal("SOCKS did not respect caller deadline")
+	}
 }
 
 type testPeer struct{ net.Conn }
