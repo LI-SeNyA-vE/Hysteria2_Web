@@ -1,386 +1,255 @@
-import { RefreshStatus } from '@/components/RefreshStatus'
-import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Pencil, Trash2, QrCode, Copy, Check, Users as UsersIcon, Search } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
-import { getUsers, updateUser, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Check, Copy, Pencil, Plus, QrCode, Trash2 } from 'lucide-react'
+import { getUsers, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
+import { getSubscriptions } from '@/api/subscriptions'
 import { getServers } from '@/api/servers'
+import { AccessBadge, AccessEmpty, AccessQR, AccessToolbar, ConfirmRemoval, EditUserDialog } from '@/components/AccessControls'
+import { PageHeader } from '@/components/shared/PageHeader'
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Progress } from '@/components/ui/progress'
 import { Dialog } from '@/components/ui/dialog'
+import { Select } from '@/components/ui/select'
+import { isEntry, serverTitle as nameOf } from '@/lib/network'
+import { accessState, expiresSoon } from '@/lib/access'
 import { formatBytes, copyToClipboard } from '@/lib/utils'
-import type { CreateUserRequest, Server, User } from '@/types'
+import type { Server, User } from '@/types'
 
-const TABLE_BOX = {
-  borderRadius: 16,
-  boxShadow: '0 0 0 1px rgba(255,255,255,0.07), 0 1px 2px rgba(0,0,0,0.4), 0 4px 16px rgba(0,0,0,0.25)',
-  background: 'linear-gradient(180deg, #18181e 0%, #141418 100%)',
+const columns = '@min-[590px]:grid-cols-4 @min-[900px]:grid-cols-[1.2fr_1fr_1.2fr_1fr_1fr_192px] items-center gap-x-4 px-4 sm:px-5'
+const caption = 'block mb-1 text-xs text-sub @min-[900px]:sr-only'
+const filters = {
+  '': 'Все статусы', active: 'С доступом', blocked: 'Без доступа', soon: 'Истекает в течение 7 дней',
+  expired: 'Срок истёк', exhausted: 'Лимит исчерпан', disabled: 'Отключены',
 }
 
 export function Users() {
   const qc = useQueryClient()
-  const [search, setSearch]         = useState('')
-  const [createOpen, setCreateOpen] = useState(false)
-  const [editing, setEditing] = useState<User | null>(null)
-  const [qrUser, setQrUser]         = useState<User | null>(null)
-  const [copiedId, setCopiedId]     = useState<number | null>(null)
-  const [uriCopied, setUriCopied]   = useState(false)
+  const [params, setParams] = useSearchParams()
+  const creating = params.get('new') === '1'
+  const scope = Number(params.get('user'))
+  const requested = params.get('status') ?? ''
+  const status = Object.hasOwn(filters, requested) ? requested : ''
+  const query = params.get('q') ?? ''
+  const [search, setSearch] = useState(query)
+  useEffect(() => { setSearch(query) }, [query, scope])
+  const [editing, setEditing] = useState<User>()
+  const [removing, setRemoving] = useState<User>()
+  const [qrUser, setQrUser] = useState<User>()
+  const [copied, setCopied] = useState<number>()
 
-  const { data: users = [] }  = useQuery({ queryKey: ['users'],           queryFn: getUsers,           placeholderData: [] })
-  const { data: servers = [], isPending: loadingServers, isError: serverError } = useQuery({ queryKey: ['servers'], queryFn: getServers })
-  const vpnServers = servers.filter(server => server.role === 'main_node1' || server.role === 'node1')
-  const assignedServer = (user: User) => user.serverId
-    ? servers.find(s => s.id === user.serverId)
-    : vpnServers.find(s => s.role === 'main_node1' && s.name === 'main')
-  function serverLabel(user: User) {
-    const server = assignedServer(user)
-    if (server) return server.displayName || (server.name === 'main' ? 'Main' : server.name)
-    if (loadingServers) return 'Загрузка…'
-    if (serverError) return 'Ошибка загрузки'
-    return user.serverId ? 'Сервер недоступен' : 'Не назначен'
+  function setParam(key: string, value: string) {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
   }
+  function reset() {
+    setSearch('')
+    setParams({}, { replace: true })
+  }
+
+  const accounts = useQuery({ queryKey: ['users'], queryFn: getUsers, refetchInterval: 30000 })
+  const nodes = useQuery({ queryKey: ['servers'], queryFn: getServers })
+  const subscriptions = useQuery({ queryKey: ['subscriptions'], queryFn: getSubscriptions })
+  const users = accounts.data ?? []
+  const servers = nodes.data ?? []
+  const vpnServers = servers.filter(isEntry)
+  const byId = new Map(servers.map(server => [server.id, server]))
+  const fallback = vpnServers.find(server => server.role === 'main_node1' && server.name === 'main')
+  const assignedServer = (user: User) => user.serverId ? byId.get(user.serverId) : fallback
+  const counts = new Map<number, number>()
+  for (const sub of subscriptions.data ?? []) counts.set(sub.userId, (counts.get(sub.userId) ?? 0) + 1)
+
   const connection = useQuery({
-    queryKey: ['user-connection', qrUser?.id],
-    queryFn: () => getUserConnection(qrUser!.id),
-    enabled: !!qrUser,
-    staleTime: 0,
-    gcTime: 0,
+    queryKey: ['user-connection', qrUser?.id], queryFn: () => getUserConnection(qrUser!.id),
+    enabled: !!qrUser, staleTime: 0, gcTime: 0, retry: false,
   })
-  const copyMut = useMutation({
+  const copy = useMutation({
+    gcTime: 0,
     mutationFn: async (id: number) => {
       const { uri } = await getUserConnection(id)
       await copyToClipboard(uri)
       return id
     },
     onSuccess: id => {
-      setCopiedId(id)
-      setTimeout(() => setCopiedId(null), 2000)
+      setCopied(id)
+      setTimeout(() => setCopied(current => current === id ? undefined : current), 2000)
     },
   })
-
-  const createMut = useMutation({
-    mutationFn: createUser,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['users'] }); setCreateOpen(false) },
-  })
-  const deleteMut = useMutation({
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['users'] })
+    void qc.invalidateQueries({ queryKey: ['stats'] })
+  }
+  const remove = useMutation({
     mutationFn: deleteUser,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      refresh()
+      void qc.invalidateQueries({ queryKey: ['subscriptions'] })
+      void qc.invalidateQueries({ queryKey: ['vpn-routes'] })
+      void qc.invalidateQueries({ queryKey: ['profile-pairs'] })
+      if (scope) reset()
+      setRemoving(undefined)
+    },
   })
-  const toggleMut = useMutation({
-    mutationFn: ({ id, active }: { id: number; active: boolean }) => toggleUser(id, active),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+  const toggle = useMutation({
+    mutationFn: ({ id, active }: { id: number, active: boolean }) => toggleUser(id, active),
+    onSuccess: refresh,
   })
-
+  const now = Date.now()
   const term = search.trim().toLowerCase()
-  const filtered = users.filter(u => {
+  const visible = users.filter(u => {
+    if (scope && u.id !== scope) return false
+    const state = accessState(u, now)
+    if (status === 'blocked') {
+      if (state === 'active') return false
+    } else if (status === 'soon') {
+      if (!expiresSoon(u, now)) return false
+    } else if (status && status !== state) return false
     const server = assignedServer(u)
     return [u.name, server?.name, server?.displayName, server?.publicIp].some(value => value?.toLowerCase().includes(term))
-  })
+  }).reverse()
+  const totalActive = users.filter(u => accessState(u, now) === 'active').length
+  const userScope = scope ? users.find(u => u.id === scope)?.name || 'Пользователь №' + scope : undefined
+  const qrServer = qrUser && assignedServer(qrUser)
 
-  const handleUriCopy = async (uri: string) => {
-    await copyToClipboard(uri)
-    setUriCopied(true)
-    setTimeout(() => setUriCopied(false), 2000)
-  }
+  return <div className="page">
+    <PageHeader title="Пользователи"
+      description={accounts.data ? 'Всего ' + users.length + ' · С доступом к VPN ' + totalActive + ' · Без доступа ' + (users.length - totalActive) : undefined}
+      action={<>
+        <RefreshStatus sources={['users', 'servers', 'subscriptions']} />
+        <Button onClick={() => setParam('new', '1')}><Plus size={16}/>Добавить пользователя</Button>
+      </>} />
 
-  return (
-    <div className="min-h-screen" style={{ padding: '40px 48px' }}>
-
-      {/* Шапка */}
-      <div className="flex items-center justify-between" style={{ marginBottom: 28 }}>
-        <div>
-          <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>
-            Пользователи
-          </h1>
-          <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>{users.length} записей</p>
-        </div>
-        <div className="flex items-center flex-wrap gap-2">
-          <RefreshStatus sources={['users', 'servers']} />
-          <Button size="md" onClick={() => setCreateOpen(true)}>
-          <Plus className="w-4 h-4" />
-          Создать
-        </Button>
-        </div>
-      </div>
-
-      {/* Поиск */}
-      <div className="relative" style={{ marginBottom: 20, maxWidth: 300 }}>
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-dim pointer-events-none" />
-        <Input placeholder="Имя, сервер или IP" value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
-      </div>
-
-      <div style={TABLE_BOX} className="overflow-x-auto">
-        <table className="w-full border-collapse" style={{ borderRadius: 16 }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-              <Th first>Пользователь</Th>
-              <Th>Сервер ссылки</Th>
-              <Th>Трафик</Th>
-              <Th>Срок</Th>
-              <Th>Статус</Th>
-              <Th last><span /></Th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 ? (
-              <tr>
-                <td colSpan={6} style={{ borderRadius: '0 0 16px 16px' }}>
-                  <div className="flex flex-col items-center py-20 gap-4">
-                    <div
-                      className="w-12 h-12 rounded-2xl flex items-center justify-center"
-                      style={{ background: 'rgba(255,255,255,0.04)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}
-                    >
-                      <UsersIcon className="w-6 h-6 text-dim" strokeWidth={1.5} />
-                    </div>
-                    <div className="text-center">
-                      <p className="text-[15px] font-medium text-sub">
-                        {search ? 'Ничего не найдено' : 'Пользователей нет'}
-                      </p>
-                      <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>
-                        {search ? 'Попробуйте другой запрос' : 'Нажмите «Создать» чтобы добавить'}
-                      </p>
-                    </div>
-                  </div>
-                </td>
-              </tr>
-            ) : (
-              filtered.map((user, idx) => {
-                const server = assignedServer(user)
-                const pct = user.trafficLimitGb > 0
-                  ? (user.trafficUsedGb / user.trafficLimitGb) * 100 : 0
-                const expiry = user.expireAt ? new Date(user.expireAt) : null
-                const isLast = idx === filtered.length - 1
-
-                return (
-                  <tr
-                    key={user.id}
-                    className="transition-colors duration-75"
-                    style={{ borderBottom: isLast ? 'none' : '1px solid rgba(255,255,255,0.05)' }}
-                    onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.025)')}
-                    onMouseLeave={e => (e.currentTarget.style.background = '')}
-                  >
-                    <td
-                      className="py-5 text-[14px] font-medium text-text"
-                      style={{ paddingLeft: 28, paddingRight: 20, borderRadius: isLast ? '0 0 0 16px' : undefined }}
-                    >
-                      {user.name}
-                    </td>
-                    <td className="px-5 py-5 min-w-40 max-w-60 [overflow-wrap:anywhere]">
-                      <div className="text-sm">{serverLabel(user)}</div>
-                      {server && <div className="text-xs text-sub mt-1">
-                        {server.role === 'main_node1' || server.role === 'node1' ? server.publicIp : 'Вход VPN недоступен'}
-                      </div>}
-                    </td>
-                    <td className="px-5 py-5" style={{ minWidth: 190 }}>
-                      <div className="text-[13px] text-dim" style={{ marginBottom: 8 }}>
-                        {formatBytes(user.trafficUsedGb)}
-                        <span style={{ margin: '0 6px', opacity: 0.4 }}>/</span>
-                        {user.trafficLimitGb === 0 ? '∞' : formatBytes(user.trafficLimitGb)}
-                      </div>
-                      <Progress value={pct} />
-                      {pct >= 100 && <Badge variant="danger">Лимит исчерпан</Badge>}
-                    </td>
-                    <td className="px-5 py-5">
-                      {expiry && expiry.getTime() <= Date.now() && <Badge variant="danger">Истёк</Badge>}
-                      <div className="text-[13px] text-sub">
-                        {expiry ? expiry.toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' }) : 'Бессрочно'}
-                      </div>
-                    </td>
-                    <td className="px-5 py-5">
-                      <Switch
-                        label={'Включить доступ для ' + user.name}
-                        checked={user.isActive}
-                        onCheckedChange={active => toggleMut.mutate({ id: user.id, active })}
-                      />
-                    </td>
-                    <td
-                      className="py-5"
-                      style={{ paddingLeft: 8, paddingRight: 24, borderRadius: isLast ? '0 0 16px 0' : undefined }}
-                    >
-                      <div className="flex items-center gap-0.5 justify-end">
-                        <Button variant="ghost" size="icon" title="Изменить лимит и срок" aria-label={'Изменить доступ для ' + user.name} onClick={() => setEditing(user)}>
-                          <Pencil size={16} />
-                        </Button>
-                        <Button variant="ghost" size="icon" disabled={copyMut.isPending} onClick={() => copyMut.mutate(user.id)}>
-                          {copiedId === user.id
-                            ? <Check className="w-4 h-4 text-success" />
-                            : <Copy className="w-4 h-4" />}
-                        </Button>
-                        <Button variant="ghost" size="icon" onClick={() => { setQrUser(user); setUriCopied(false) }}>
-                          <QrCode className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost" size="icon"
-                          onClick={() => deleteMut.mutate(user.id)}
-                          loading={deleteMut.isPending}
-                          className="hover:!text-danger"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {copyMut.isError && <p role="alert" className="mt-4 text-[13px] text-danger">{copyMut.error.message}</p>}
-      {editing && <EditUserDialog user={editing} close={() => setEditing(null)} />}
-      <CreateUserDialog
-        servers={vpnServers}
-        open={createOpen} onClose={() => setCreateOpen(false)}
-        onSubmit={d => createMut.mutate(d)}
-        loading={createMut.isPending} error={createMut.error?.message}
-      />
-
-      {/* QR-диалог */}
-      <Dialog open={!!qrUser} onClose={() => setQrUser(null)} title="Подключение" description={qrUser ? qrUser.name + ' · ' + serverLabel(qrUser) : ''}>
-        {qrUser && connection.isFetching && <p className="text-[13px] text-dim">Загружаем профиль…</p>}
-        {qrUser && connection.isError && <p role="alert" className="text-[13px] text-danger">{connection.error.message}</p>}
-        {qrUser && connection.data && !connection.isFetching && !connection.isError && (() => {
-          const { uri } = connection.data
-          return (
-            <div className="space-y-4">
-              {/* QR */}
-              <div className="flex justify-center">
-                <div className="p-4 rounded-2xl" style={{ background: '#fff' }}>
-                  <QRCodeSVG value={uri} size={220} />
-                </div>
-              </div>
-
-              {/* URI текст */}
-              <div
-                className="rounded-xl p-3 font-mono text-[11px] text-dim break-all leading-relaxed select-all"
-                style={{ background: 'rgba(255,255,255,0.03)', boxShadow: '0 0 0 1px rgba(255,255,255,0.07)' }}
-              >
-                {uri}
-              </div>
-
-              {/* Кнопка копирования */}
-              <Button className="w-full" onClick={() => handleUriCopy(uri)}>
-                {uriCopied
-                  ? <><Check className="w-4 h-4" /> Скопировано</>
-                  : <><Copy className="w-4 h-4" /> Скопировать URI</>}
-              </Button>
+    {accounts.fetchStatus === 'paused' && <p role="alert" className="mb-4 text-sm text-warning">Нет связи с панелью. Статусы могут устареть.</p>}
+    {accounts.isError && <p role="alert" className="mb-4 text-sm text-danger">Не удалось обновить список пользователей. {accounts.error.message}</p>}
+    {nodes.isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось обновить серверы одиночных ссылок.</p>}
+    {subscriptions.isError && <p role="alert" className="mb-4 text-sm text-warning">Не удалось обновить число подписок.</p>}
+    <section className="surface @container" aria-label="Пользователи VPN">
+      <AccessToolbar search={search} setSearch={setSearch} placeholder="Имя, сервер или IP" filter={status}
+        setFilter={value => setParam('status', value)} options={filters} userScope={userScope} reset={reset} shown={visible.length} total={users.length} />
+      {accounts.isPending ? <AccessEmpty message="Загружаем пользователей…" />
+        : !visible.length ? accounts.data && (users.length
+          ? <AccessEmpty message="По заданным условиям пользователей нет." />
+          : <AccessEmpty message="Добавьте первого пользователя, чтобы выдать ссылку на VPN." />)
+          : <div className="divide-y divide-line text-sm">
+            <div className={'hidden @min-[900px]:grid bg-elevated text-xs font-medium text-sub py-3 ' + columns}>
+              <span>Пользователь</span><span>Сервер ссылки</span><span>Трафик</span><span>Доступ до</span><span>Доступ к VPN</span>
+              <span className="text-right">Действия</span>
             </div>
-          )
-        })()}
-      </Dialog>
-    </div>
-  )
+            {visible.map(user => {
+              const server = assignedServer(user)
+              const count = counts.get(user.id) ?? 0
+              const limit = user.trafficLimitGb
+              const expiry = user.expireAt && new Date(user.expireAt)
+              const limited = expiry && expiry.getTime() <= now
+              const copyBusy = copy.isPending && copy.variables === user.id
+              return <article key={user.id} aria-label={user.name} className={'grid grid-cols-2 gap-y-4 py-4 [overflow-wrap:anywhere] hover:bg-hover/50 ' + columns}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span aria-hidden className="hidden @min-[590px]:grid place-items-center size-9 shrink-0 rounded-full bg-accent/10 text-accent font-semibold">
+                    {Array.from(user.name.trim())[0]?.toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-semibold">{user.name}</h2>
+                    <Link className="mt-1 inline-block text-xs text-accent hover:underline"
+                      to={'/subscriptions?user=' + user.id + (subscriptions.isSuccess && !count ? '&new=1' : '')}>
+                      {subscriptions.isSuccess ? count ? 'Подписки · ' + count : 'Создать подписку' : 'Подписки'}
+                    </Link>
+                  </div>
+                </div>
+                <div>
+                  <span className={caption}>Сервер ссылки</span>
+                  {server ? <>
+                    <Link to={'/servers?server=' + server.id} className="hover:text-accent hover:underline">{nameOf(server)}</Link>
+                    <p className="mt-1 text-xs text-sub">{isEntry(server) ? server.publicIp : 'Вход VPN недоступен'}</p>
+                  </> : <span className="text-sub">{nodes.isPending ? 'Загрузка…' : nodes.isError ? 'Нет данных' : user.serverId ? 'Недоступен' : 'Не назначен'}</span>}
+                </div>
+                <div className="text-[13px] tabular-nums">
+                  <span className={caption}>Трафик</span>
+                  <span>{formatBytes(user.trafficUsedGb)}</span>
+                  <span className="text-sub"> / {limit ? formatBytes(limit) : <span title="Без лимита">∞</span>}</span>
+                  {limit > 0 && <Progress className="mt-2 max-w-36" value={100 * user.trafficUsedGb / limit} />}
+                </div>
+                <div className="text-[13px]">
+                  <span className={caption}>Доступ до</span>
+                  {expiry && user.expireAt ? <time className={limited ? 'text-danger' : expiresSoon(user, now) ? 'text-warning' : undefined} dateTime={user.expireAt}>
+                    {expiry.toLocaleDateString('ru')}
+                    <span className="mt-1 block text-xs">{expiry.toLocaleTimeString('ru', { timeStyle: 'short' })}</span>
+                  </time> : 'Бессрочно'}
+                </div>
+                <div className="col-span-2 @min-[440px]:col-span-1 @min-[590px]:col-span-2 @min-[900px]:col-span-1">
+                  <span className={caption}>Доступ к VPN</span>
+                  <AccessBadge user={user} />
+                </div>
+                <div className="col-span-2 @min-[440px]:col-span-1 @min-[590px]:col-span-2 @min-[900px]:col-span-1 flex items-center justify-end gap-2">
+                  <Switch className="mr-auto @min-[440px]:mr-0 shrink-0" label={'Включить доступ для ' + user.name} checked={user.isActive} disabled={toggle.isPending || accounts.fetchStatus === 'paused'}
+                    onCheckedChange={active => toggle.mutate({ id: user.id, active })} />
+                  <div className="flex items-center">
+                    <Button variant="ghost" size="icon" title="Изменить лимит и срок" aria-label={'Изменить доступ для ' + user.name} onClick={() => setEditing(user)}>
+                      <Pencil size={16} />
+                    </Button>
+                    <Button variant="ghost" size="icon" title="Скопировать одиночную ссылку" aria-label={'Скопировать ссылку для ' + user.name}
+                      disabled={copy.isPending} loading={copyBusy} onClick={() => copy.mutate(user.id)}>
+                      {copied === user.id ? <Check size={16} className="text-success"/> : <Copy size={16}/>}
+                    </Button>
+                    <Button variant="ghost" size="icon" title="QR-код одиночной ссылки" aria-label={'QR-код для ' + user.name} onClick={() => setQrUser(user)}>
+                      <QrCode size={16} />
+                    </Button>
+                    <Button variant="ghost" size="icon" title="Удалить" aria-label={'Удалить пользователя ' + user.name} className="hover:text-danger"
+                      onClick={() => { remove.reset(); setRemoving(user) }}><Trash2 size={16} /></Button>
+                  </div>
+                </div>
+                {copy.isError && copy.variables === user.id && <p role="alert" className="col-span-full text-danger">Не удалось скопировать ссылку. {copy.error.message}</p>}
+                {toggle.isError && toggle.variables?.id === user.id && <p role="alert" className="col-span-full text-danger">{toggle.error.message}</p>}
+              </article>
+            })}
+          </div>}
+    </section>
+    <p className="mt-4 text-[13px] text-sub">Одиночная ссылка использует <Link className="text-accent hover:underline" to="/cascade?tab=links">маршрут входного сервера</Link>. Для нескольких маршрутов выдайте <Link className="text-accent hover:underline" to="/subscriptions">подписку</Link>.</p>
+
+    {editing && <EditUserDialog user={editing} close={() => setEditing(undefined)} />}
+    {removing && <ConfirmRemoval title={'Удалить пользователя «' + removing.name + '»?'} close={() => setRemoving(undefined)}
+      confirm={() => remove.mutate(removing.id)} pending={remove.isPending} error={remove.error?.message}>
+      Пользователь потеряет доступ к VPN. Одиночная ссылка и все подписки перестанут работать.
+    </ConfirmRemoval>}
+    {creating && <CreateUserDialog servers={vpnServers} loading={nodes.isPending} error={nodes.error?.message}
+      close={() => setParam('new', '')} created={() => { refresh(); reset() }} />}
+    {qrUser && <AccessQR title="QR-код одиночной ссылки" name={qrUser.name + (qrServer ? ' · ' + nameOf(qrServer) : '')}
+      loading={connection.isFetching} error={connection.error?.message} url={connection.data?.uri} close={() => setQrUser(undefined)} />}
+  </div>
 }
 
-function Th({ children, first, last }: { children: React.ReactNode; first?: boolean; last?: boolean }) {
-  return (
-    <th
-      className="text-left text-[12px] font-semibold text-dim uppercase tracking-[0.07em]"
-      style={{
-        paddingTop: 16, paddingBottom: 16,
-        paddingLeft: first ? 28 : 20,
-        paddingRight: last ? 24 : 20,
-        borderRadius: first ? '16px 0 0 0' : last ? '0 16px 0 0' : undefined,
-      }}
-    >
-      {children}
-    </th>
-  )
-}
-
-function CreateUserDialog({ open, onClose, onSubmit, loading, error, servers }: {
-  open: boolean; onClose: () => void
-  onSubmit: (d: CreateUserRequest) => void
-  loading: boolean; error?: string; servers: Server[]
+function CreateUserDialog({ servers, loading, error, close, created }: {
+  servers: Server[], loading: boolean, error?: string, close: () => void, created: () => void
 }) {
-  const [name, setName]     = useState('')
-  const [traffic, setTraff] = useState('0')
-  const [days, setDays]     = useState('')
-  const [selectedServer, setSelectedServer] = useState(0)
-  const serverId = servers.find(server => server.id === selectedServer)?.id ?? servers[0]?.id
-
-  return (
-    <Dialog open={open} onClose={onClose} title="Новый пользователь" description="Пароль генерируется автоматически">
-      <div className="space-y-4">
-        <Input label="Имя" placeholder="alice" value={name} onChange={e => setName(e.target.value)} />
-        <Input
-          label="Лимит трафика (ГБ, 0 = безлимит)"
-          type="number" min="0" placeholder="0"
-          value={traffic} onChange={e => setTraff(e.target.value)}
-        />
-        <Input
-          label="Срок действия (дней, пусто = бессрочно)"
-          type="number" min="1" placeholder="30"
-          value={days} onChange={e => setDays(e.target.value)}
-        />
-        <label className="block text-[13px] text-sub">
-          VPN-сервер
-          <select className="mt-2 w-full rounded-xl bg-[#25252d] p-3" value={serverId ?? ''} onChange={event => setSelectedServer(Number(event.target.value))}>
-            {!serverId && <option value="">Нет доступных серверов</option>}
-            {servers.map(server => <option key={server.id} value={server.id}>{server.displayName || server.name} · {server.publicIp}</option>)}
-          </select>
-        </label>
-        {error && <p className="text-[12px] text-danger">{error}</p>}
-        <div className="flex gap-2 pt-1">
-          <Button variant="outline" className="flex-1" onClick={onClose}>Отмена</Button>
-          <Button className="flex-1" loading={loading} disabled={!name.trim() || !serverId}
-            onClick={() => serverId && onSubmit({
-              name: name.trim(),
-              trafficLimitGb: parseFloat(traffic) || 0,
-              expireDays: days ? parseInt(days) : null,
-              serverId,
-            })}>
-            Создать
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
-
-function EditUserDialog({ user, close }: { user: User, close: () => void }) {
-  const qc = useQueryClient()
-  const date = user.expireAt ? new Date(user.expireAt) : null
-  const initial = date ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
-  const [until, setUntil] = useState(initial)
-  const [limit, setLimit] = useState(String(user.trafficLimitGb))
-  const changed = Number(limit) !== user.trafficLimitGb
-  const save = useMutation({
-    mutationFn: () => updateUser(user.id, {
-      ...(changed && { trafficLimitGb: Number(limit) }),
-      ...(until !== initial && { expireAt: until ? new Date(until).toISOString() : null }),
-    }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['users'] })
-      qc.invalidateQueries({ queryKey: ['stats'] })
-      close()
-    },
-  })
-  const exhausted = Number(limit) > 0 && Number(limit) <= user.trafficUsedGb
-  return <Dialog open title="Доступ к VPN" description={user.name} onClose={close} className="max-h-[90dvh] overflow-y-auto">
-    <form className="grid gap-5 text-sm text-sub" onSubmit={e => { e.preventDefault(); save.mutate() }}>
-      <Input id="quota" label="Лимит трафика, ГиБ" type="number" min="0" step="any" required
-        value={limit} onChange={e => setLimit(e.target.value)}
-        hint={'Использовано ' + formatBytes(user.trafficUsedGb) + '. Укажите 0 для безлимита.'} />
-      <div>
-        <Input id="expiry" label="Доступ до · местное время" type="datetime-local" className="[color-scheme:dark]"
-          max="9999-12-31T23:59" value={until} onChange={e => setUntil(e.target.value)} />
-        <button type="button" className="mt-2 text-[#a69efa] disabled:text-sub" disabled={!until} onClick={() => setUntil('')}>
-          {until ? 'Снять ограничение по времени' : 'Бессрочно'}
-        </button>
-      </div>
-      {(exhausted || Date.parse(until) <= Date.now()) && <p className="text-warning" role="alert">
-        {exhausted ? 'Лимит уже исчерпан.' : 'Срок уже истёк.'} Доступ к VPN будет закрыт.
-      </p>}
-      <p>Ссылка подписки и расход трафика сохранятся.</p>
-      {save.error && <p role="alert" className="text-danger">{save.error.message}</p>}
-      <div className="flex justify-end gap-3">
-        <Button type="button" variant="outline" onClick={close}>Отмена</Button>
-        <Button type="submit" loading={save.isPending} disabled={save.isPending || (!changed && until === initial)}>Сохранить</Button>
+  const [name, setName] = useState('')
+  const [serverId, setServerId] = useState<number>()
+  const node = serverId === undefined ? servers[0] : servers.find(s => s.id === serverId)
+  const create = useMutation({ mutationFn: createUser, onSuccess: created })
+  return <Dialog open onClose={() => !create.isPending && close()} title="Новый пользователь" description="Панель создаст пароль автоматически.">
+    <form className="grid gap-4 text-sm" onSubmit={event => {
+      event.preventDefault()
+      const fields = new FormData(event.currentTarget)
+      if (!node || !name.trim() || create.isPending || error) return
+      create.mutate({ name: name.trim(), trafficLimitGb: Number(fields.get('traffic')), expireDays: Number(fields.get('days')) || null, serverId: node.id })
+    }}>
+      <Input label="Имя" placeholder="Например, Анна" value={name} onChange={e => setName(e.target.value)} required />
+      <Select label="Сервер одиночной ссылки" required disabled={loading || !!error || !servers.length}
+        value={node?.id ?? ''} onChange={e => setServerId(Number(e.target.value))}>
+        {!node && <option value="">{loading ? 'Загрузка…' : 'Выберите входной сервер'}</option>}
+        {servers.map(s => <option key={s.id} value={s.id}>{nameOf(s)} · {s.publicIp}</option>)}
+      </Select>
+      {error ? <p role="alert" className="text-danger">{error}</p> : !loading && !servers.length &&
+        <Link className="text-accent hover:underline" to="/servers?new=1">Подключить входной сервер</Link>}
+      <Input label="Лимит трафика, ГиБ" name="traffic" type="number" step="any" min={0} defaultValue={0} required hint="Ноль снимает лимит." />
+      <Input label="Срок действия, дней" name="days" type="number" min={1} max={36500} placeholder="Бессрочно" />
+      {create.error && <p role="alert" className="text-danger">{create.error.message}</p>}
+      <div className="flex justify-end gap-3 pt-1">
+        <Button type="button" variant="outline" disabled={create.isPending} onClick={close}>Отмена</Button>
+        <Button type="submit" loading={create.isPending} disabled={!name.trim() || !node || !!error || create.isPending}>Создать</Button>
       </div>
     </form>
   </Dialog>

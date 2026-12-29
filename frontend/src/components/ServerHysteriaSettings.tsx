@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Gauge, LockKeyhole, Network, Radio, SlidersHorizontal } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
+import { HYSTERIA_SECTIONS, type HysteriaSection } from '@/lib/serverSections'
 import { ApiError } from '@/api/client'
 import { Link } from 'react-router-dom'
 import { getNodeConfig, saveNodeConfig, getServerACME } from '@/api/servers'
@@ -11,15 +12,6 @@ import { HysteriaTransportFields } from '@/components/HysteriaTransportFields'
 import { copyToClipboard } from '@/lib/utils'
 import type { HysteriaConfig, Server } from '@/types'
 
-export const HYSTERIA_SECTIONS = [
-  { id: 'connection', label: 'Подключение', icon: Network, description: 'Порт сервера и параметры, которые попадут в ссылки подключения.' },
-  { id: 'speed', label: 'Скорость', icon: Gauge, description: 'Лимиты полосы, управление перегрузкой и встроенный спидтест.' },
-  { id: 'udp', label: 'UDP', icon: Radio, description: 'Переадресация UDP-трафика приложений внутри туннеля.' },
-  { id: 'quic', label: 'QUIC', icon: SlidersHorizontal, description: 'Для обычной работы оставь поля пустыми, а переключатели выключенными. Hysteria применит штатные значения, указанные в полях.' },
-  { id: 'service', label: 'Служба и TLS', icon: LockKeyhole, description: 'Состояние Hysteria2 и отпечаток сертификата этого сервера.' },
-] as const
-
-export type HysteriaSection = typeof HYSTERIA_SECTIONS[number]['id']
 type Section = 'overview' | HysteriaSection
 
 export function ServerHysteriaSettings({ server, section }: { server: Server; section: Section }) {
@@ -30,6 +22,8 @@ export function ServerHysteriaSettings({ server, section }: { server: Server; se
     void qc.invalidateQueries({ queryKey: configKey })
     void qc.invalidateQueries({ queryKey: ['servers'] })
     void qc.invalidateQueries({ queryKey: ['hysteria-status'] })
+    void qc.invalidateQueries({ queryKey: ['stats'] })
+    void qc.invalidateQueries({ queryKey: ['domains'] })
   }
 
   return (
@@ -93,7 +87,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
       {metadata && (
         <header className="mb-5">
           <h3 className="text-[20px] font-semibold tracking-tight text-text">{metadata.label}</h3>
-          <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-dim">{metadata.description}</p>
+          <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-sub">{metadata.description}</p>
         </header>
       )}
       <fieldset disabled={save.isPending} className="min-w-0">
@@ -122,7 +116,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
           </div>
         )}
         {section === 'speed' && (
-          <div className="mb-5 grid gap-4 border-b border-white/10 pb-5 sm:grid-cols-2">
+          <div className="mb-5 grid gap-4 border-b border-line pb-5 sm:grid-cols-2">
             <Input id="bandwidth-up" label="Сервер → клиент" placeholder="100 mbps"
               value={draft.bandwidthUp} onChange={e => update({ bandwidthUp: e.target.value })}
               tooltip="Предел скорости скачивания у клиента." />
@@ -138,7 +132,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
       </fieldset>
       {section === 'service' && <ServiceAndTLS server={server} pin={currentPin} onChanged={onSaved} />}
       {(dirty || saved || save.isError || (section !== 'service' && section !== 'overview')) && (
-        <div className="sticky -bottom-1 mt-6 border-t border-white/10 bg-[#18181f] py-3.5">
+        <div className="sticky -bottom-1 mt-6 border-t border-line bg-layer py-3.5">
           {save.isError && <p role="alert" className="mb-3 text-[13px] text-danger">{save.error.message}</p>}
           {suggestedPort && (
             <Button size="sm" onClick={() => update({ port: String(suggestedPort) })}>
@@ -151,7 +145,7 @@ function SettingsForm({ server, initialConfig, currentPin, section, onSaved }: {
             <p aria-live="polite" className="text-[12px] text-dim">
               {saved ? 'Сохранено. Сервер применит настройки при синхронизации.' : dirty ? 'Есть несохранённые изменения' : 'Все изменения сохранены'}
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {dirty && <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setDraft(baseline); save.reset() }}>Отменить правки</Button>}
               <Button size="sm" loading={save.isPending} disabled={!dirty || !validPort || bandwidthConflict} onClick={() => save.mutate(draft)}>
                 Сохранить настройки
@@ -191,15 +185,15 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
   useEffect(() => {
     if (acmeState === 'active') void qc.invalidateQueries({ queryKey: ['node-config', server.id] })
   }, [acmeState, qc, server.id])
-  const service = status.data
+  const service = local && status.isSuccess ? status.data : undefined
   const certificate = acme.data
   const expiresAt = certificate?.certExpiry ? new Date(certificate.certExpiry) : null
   const daysLeft = expiresAt ? (expiresAt.getTime() - Date.now()) / 86_400_000 : null
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
-        <p className="font-medium text-text">{service ? service.running ? 'Работает' : service.installed ? 'Остановлена' : 'Не установлена' : server.hy2Running ? 'Работает' : 'Не запущена'}</p>
+      <div className="rounded-xl border border-line bg-elevated p-4">
+        <p className="font-medium text-text">{service ? service.running ? 'Работает' : service.installed ? 'Остановлена' : 'Не установлена' : (local && status.isError) || server.connectionStatus !== 'online' ? 'Нет свежего отчёта' : server.hy2Running ? 'Работает' : 'Не запущена'}</p>
         {(service?.version || server.hy2Version) && <p className="mt-1 text-[13px] text-dim">{service?.version || server.hy2Version}</p>}
         {local && service && (
           <div className="mt-3 flex flex-wrap gap-2">
@@ -239,7 +233,7 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
         </div>
         {local && acme.data && !acme.data.managedTls && (
           <div className="mt-3 space-y-3">
-            <p className="text-[13px] leading-relaxed text-dim">Перевыпуск меняет сертификат и его отпечаток. При следующем подключении профили со старым отпечатком отклонят сервер, пока пользователь не обновит ссылку или подписку. Пароли пользователей сохранятся.</p>
+            <p className="text-[13px] leading-relaxed text-sub">Перевыпуск меняет сертификат и его отпечаток. При следующем подключении профили со старым отпечатком отклонят сервер, пока пользователь не обновит ссылку или подписку. Пароли пользователей сохранятся.</p>
             <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => {
               if (window.confirm('Профили со старым отпечатком перестанут подключаться, пока пользователи не получат новую ссылку. Перевыпустить сертификат?')) action.mutate('cert')
             }}>Перевыпустить сертификат</Button>
@@ -247,12 +241,12 @@ function ServiceAndTLS({ server, pin, onChanged }: { server: Server; pin: string
         )}
       </div>
       {(entry || local) && (
-        <section className="space-y-2 border-t border-white/10 pt-4 text-sm">
+        <section className="space-y-2 border-t border-line pt-4 text-sm">
           {certificate?.domain && <p className="break-all text-sub">{certificate.domain}</p>}
           {certificate?.state === 'active' && !certificate.error && <p className="text-success">Автопродление включено</p>}
           {certificate?.state === 'issuing' && !certificate.error && <p role="status">Выпускаем сертификат…</p>}
           {(acme.error || certificate?.error) && <p role="alert" className="text-danger">{acme.error?.message ?? certificate?.error}</p>}
-          <Link className="inline-block text-accent hover:underline" to={entry ? '/#node-domains' : '/#main-domain'}>Домен и сертификаты на главной →</Link>
+          <Link className="inline-block text-accent hover:underline" to={entry ? '/settings#node-domains' : '/settings#main-domain'}>Настроить домен и сертификаты</Link>
         </section>
       )}
       {(status.isError || action.isError) && <p role="alert" className="text-[13px] text-danger">{action.error?.message ?? status.error?.message}</p>}

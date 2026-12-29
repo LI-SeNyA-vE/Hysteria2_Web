@@ -1,58 +1,146 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap');
 @import "tailwindcss";
 
 @theme {
-  /* Фон — глубокие слои */
-  --color-bg:        #0a0a0c;
-  --color-layer:     #111115;
-  --color-elevated:  #18181e;
-  --color-hover:     #1f1f27;
-  --color-active:    #25252f;
-
-  /* Акцент */
-  --color-accent:    #7c6ff7;
-  --color-accent-2:  #6a5fe6;
-
-  /* Текст */
-  --color-text:      #ececf0;
-  --color-sub:       #8b8b9e;
-  --color-dim:       #52525f;
-
-  /* Семантика */
-  --color-success:   #3ecf8e;
-  --color-warning:   #f5a623;
-  --color-danger:    #f06376;
-
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --color-bg: #f5f7fb;
+  --color-layer: #fff;
+  --color-elevated: #f6f8fc;
+  --color-hover: #eef2fa;
+  --color-active: #e8efff;
+  --color-line: #e1e6ef;
+  --color-field: #ced6e3;
+  --color-accent: #285ce3;
+  --color-accent-2: #194bc9;
+  --color-text: #162239;
+  --color-sub: #52617a;
+  --color-dim: #64728a;
+  --color-success: #087c5d;
+  --color-warning: #a55805;
+  --color-danger: #c43145;
+  --color-violet: #7550cd;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
 }
 
-html, body, #root { height: 100%; }
-
-body {
-  font-family: 'Inter', system-ui, sans-serif;
-  background: #0a0a0c;
-  color: #ececf0;
-  -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss01', 'liga';
-  font-size: 15px;
-  line-height: 1.55;
+:root {
+  color-scheme: light;
+  --primary: #285ce3;
+  --shadow: 0 2px 4px #20376205;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --color-bg: #101622;
+  --color-layer: #192233;
+  --color-elevated: #1e2a3e;
+  --color-hover: #26344b;
+  --color-active: #203963;
+  --color-line: #2d3b51;
+  --color-field: #41506b;
+  --color-accent: #90b4ff;
+  --color-accent-2: #afcbff;
+  --color-text: #edf2ff;
+  --color-sub: #b6c2d6;
+  --color-dim: #9cacc5;
+  --color-success: #55dbaf;
+  --color-warning: #ffbf6c;
+  --color-danger: #ff8e9b;
+  --color-violet: #bb9cff;
 }
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 4px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
-
-/* Focus ring */
-*:focus-visible {
-  outline: 2px solid rgba(124,111,247,0.6);
-  outline-offset: 2px;
-  border-radius: 6px;
+@layer base {
+  html { scrollbar-gutter: stable; }
+  html:has(dialog[open]) { overflow: hidden; }
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  :where(button, select, summary):not(:disabled) { cursor: pointer; }
+  :where(button, a, select) { transition: background-color .15s, color .15s, border-color .15s; }
+  :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+  :where(input, select) { min-width: 0; max-width: 100%; accent-color: var(--primary); }
+  :where(input, select):disabled { opacity: .65; }
+  :where(h1,h2,h3,p,[role=alert]) { overflow-wrap: anywhere; }
+  ::selection { background: #89b0fc55; }
+  @media (max-width: 640px) {
+    input:not([type=checkbox],[type=radio]), select { font-size: 16px !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
 }
 
-/* Subtle page grid (опционально) */
-.page-grid {
-  background-image: radial-gradient(rgba(255,255,255,0.03) 1px, transparent 1px);
-  background-size: 24px 24px;
+@layer components {
+  .page { width: 100%; max-width: 1500px; margin-inline: auto; padding: 32px clamp(24px, 3vw, 52px) 48px; }
+  .surface {
+    min-width: 0;
+    background: var(--color-layer);
+    border: 1px solid var(--color-line);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+  }
+  .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px; }
+  .section-heading h2 { font-size: 17px; line-height: 1.4; font-weight: 650; letter-spacing: -.025em; }
+  .text-link { display: inline-flex; gap: 5px; align-items: center; color: var(--color-accent); font-size: 13px; font-weight: 550; }
+  .text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .control {
+    border: 1px solid var(--color-field);
+    border-radius: 9px;
+    height: 40px;
+    padding-inline: 12px;
+    color: var(--color-text);
+    font-size: 14px;
+    background: var(--color-layer);
+  }
+  .control:focus { outline: 2px solid color-mix(in srgb, var(--color-accent) 24%, transparent); border-color: var(--color-accent); outline-offset: 0; }
+  .control::placeholder { color: var(--color-dim); }
+  .nav-item { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 500; border-radius: 9px; min-height: 42px; padding: 8px 13px; color: var(--color-sub); }
+  .nav-item:hover { background: var(--color-elevated); color: var(--color-text); }
+  .nav-item[aria-current=page] { color: var(--color-accent); background: var(--color-active); font-weight: 600; }
+  .notice { padding: 12px 16px; margin-block: 12px; font-size: 14px; border-radius: 10px; background: color-mix(in srgb, currentColor 7%, transparent); }
+  @media (max-width: 767px) {
+    .page { padding: 20px 14px 36px; }
+    .section-heading { padding: 16px; }
+  }
+}
+
+.route-grid {
+  background-color: var(--color-elevated);
+  background-image: radial-gradient(color-mix(in srgb, var(--color-dim) 24%, transparent) .8px, transparent .9px);
+  background-size: 15px 15px;
+}
+.map-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  position: absolute;
+  transform: translateY(-50%);
+  padding: 11px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--color-field);
+  background: var(--color-layer);
+  box-shadow: 0 3px 8px #18316c0b, 0 1px 2px #18316c0a;
+  font-size: 14px;
+}
+.map-node:hover { border-color: var(--color-accent); }
+
+@media (min-width: 1140px) and (max-height: 850px) {
+  .overview.page { padding-block: 20px; }
+  .overview > header, .overview .metrics { margin-bottom: 14px; }
+  .overview .metrics a { padding-block: 13px; }
+  .overview-grid { gap: 14px; }
+  .overview-grid .section-heading, .overview-grid .incident { padding-block: 12px; }
+  .overview-grid .server-row { padding-block: 10px; }
+  .overview-grid .panel-links > * { padding-block: 8px; }
+  .overview-grid .route-grid { height: 210px; }
+}
+
+@media (min-width: 1024px) and (max-height: 850px) {
+  .sidebar { padding-block: 16px; }
+  .sidebar > :first-child { margin-bottom: 16px; }
+  .sidebar > button { margin-bottom: 12px; }
+  .sidebar nav > div:not(:last-child) { margin-bottom: 12px; }
+  .sidebar > :last-child { margin-top: 16px; }
+  .sidebar .nav-item { min-height: 38px; }
 }

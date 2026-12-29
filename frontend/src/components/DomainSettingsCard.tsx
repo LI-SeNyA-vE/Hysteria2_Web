@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Globe, Network } from 'lucide-react'
 import { enableNodeTLS, getCertificateDNS, getDomains, issueServerACME, type DomainSettings } from '@/api/servers'
@@ -59,7 +59,8 @@ function DomainForm({ settings, nodes }: { settings: DomainSettings; nodes: bool
 
 export function DomainSettingsCard() {
   const { hash } = useLocation()
-  const [open, setOpen] = useState('')
+  const navigate = useNavigate()
+  const open = hash.slice(1)
   const { data, error } = useQuery({
     queryKey: ['domains'], queryFn: getDomains,
     refetchInterval: q => q.state.data?.main?.state === 'issuing' ? 3000 : 60000,
@@ -67,7 +68,6 @@ export function DomainSettingsCard() {
   const loaded = !!data
   useEffect(() => {
     if (loaded && (hash === '#node-domains' || hash === '#main-domain')) {
-      setOpen(hash.slice(1))
       document.getElementById('domains')?.scrollIntoView({ block: 'start' })
     }
   }, [hash, loaded])
@@ -79,27 +79,28 @@ export function DomainSettingsCard() {
       void qc.invalidateQueries({ queryKey: [key] })
     }
   }, [main?.state, main?.domain, qc])
-  const status = !main ? 'Внешняя настройка' : main.error ? 'Ошибка' : main.state === 'issuing' ? 'Выпуск…'
+  const status = !main ? 'Внешняя настройка' : main.error || main.state === 'error' ? 'Ошибка' : main.state === 'issuing' ? 'Выпуск…'
     : main.state === 'active' ? 'Автопродление' : main.managedTls ? 'Внешний сертификат' : 'Настроить'
   return (
-    <section id="domains" className="mb-5 scroll-mt-5 rounded-2xl border border-white/10 bg-white/[0.03] px-5 pt-5 sm:px-7">
-      <h2 className="mb-2 font-semibold text-text">Домен и сертификаты</h2>
+    <section id="domains" className="surface scroll-mt-20 px-5 pt-5">
+      <h2 className="pb-4 border-b border-line font-semibold text-[17px] tracking-tight">Домены, DNS и сертификаты</h2>
       {!data && <p className="pb-5 text-sm text-sub">{error?.message ?? 'Загружаем настройки…'}</p>}
       {data && [false, true].map(nodes => {
         const id = nodes ? 'node-domains' : 'main-domain'
         const Icon = nodes ? Network : Globe
         const zone = data.zone || data.suggested
-        return <div key={id} className="border-b border-white/[0.07] last:border-0">
-          <button type="button" className="flex w-full items-center gap-3 py-4 text-left text-sm hover:brightness-125"
-            aria-expanded={open === id} onClick={() => setOpen(open === id ? '' : id)}>
+        return <div key={id} className="border-b border-line last:border-0">
+          <button type="button" className="grid grid-cols-[auto_1fr_auto] sm:grid-cols-[auto_1fr_auto_auto] w-full items-center gap-x-3 gap-y-1 py-5 text-left text-sm group"
+            aria-expanded={open === id} onClick={() => navigate({ hash: open === id ? '' : id }, { replace: true })}>
             <Icon size={18} className="shrink-0 text-sub" />
-            <span className="min-w-0 flex-1 text-text">{nodes ? 'Входные узлы' : 'Главная панель'}
-              <span className="mt-1 block break-all font-mono text-xs text-sub">{nodes ? zone ? '*.' + zone : 'Выбрать поддомен' : data.domain || 'Указать домен'}</span>
+            <span className="min-w-0 text-text group-hover:text-accent font-medium">{nodes ? 'Входные узлы' : 'Главная панель'}
+              <span className="mt-1 block break-all font-normal text-[13px] text-sub">{nodes ? zone ? '*.' + zone : 'Выбрать поддомен' : data.domain || 'Указать домен'}</span>
             </span>
-            <span className={nodes ? data.zone ? 'text-success' : 'text-accent' : main?.error ? 'text-danger' : main?.state === 'active' ? 'text-success' : 'text-accent'}>
+            <span className="col-start-3 sm:hidden row-start-1"><ChevronDown size={16} className={open === id ? 'rotate-180' : ''}/></span>
+            <span className="col-start-2 text-[13px] sm:col-auto"><span className={nodes ? data.zone ? 'text-success' : 'text-accent' : main?.error || main?.state === 'error' ? 'text-danger' : main?.state === 'active' ? 'text-success' : 'text-accent'}>
               {nodes ? data.zone ? 'Автовыпуск включён' : 'Настроить' : status}
-            </span>
-            <ChevronDown size={16} className={open === id ? 'rotate-180 text-sub' : 'text-sub'} />
+            </span></span>
+            <ChevronDown size={16} className={open === id ? 'hidden sm:block rotate-180 text-sub' : 'hidden sm:block text-sub'} />
           </button>
           {open === id && <DomainForm settings={data} nodes={nodes} />}
         </div>

@@ -16,6 +16,7 @@ export interface Server {
   cascadeTarget: string
   exitReady: boolean
   supportsRoutes: boolean
+  supportsProfiles?: boolean
   id: number
   role: ServerRole
   name: string

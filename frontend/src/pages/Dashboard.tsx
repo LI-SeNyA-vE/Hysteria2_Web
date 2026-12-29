@@ -1,266 +1,192 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import {
+  Activity, ArrowRight, ArrowUpCircle, Cable, CheckCircle2, ChevronRight, CircleAlert, Clock3, Earth, UserRoundX,
+  Globe2, KeyRound, Link2, Plus, Server, ShieldCheck, TriangleAlert, Users, Waypoints,
+} from 'lucide-react'
+import { getVPNRoutes } from '@/api/routes'
+import { getServers, getStats, getDomains } from '@/api/servers'
+import { getProxies } from '@/api/proxies'
+import { checkUpdate, getPanelVersion } from '@/api/update'
+import { Topology } from '@/components/Topology'
+import { ServerList } from '@/components/ServerList'
+import { PageHeader } from '@/components/shared/PageHeader'
 import { RefreshStatus } from '@/components/RefreshStatus'
-import { useEffect, useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Activity, Users, HardDrive, Clock, Play, Square, Download, RefreshCw, ArrowUpCircle, ExternalLink } from 'lucide-react'
-import { DomainSettingsCard } from '@/components/DomainSettingsCard'
-import { getServers, getStats } from '@/api/servers'
-import { startHysteria, stopHysteria, installHysteria, reloadConfig } from '@/api/hysteria'
-import { checkUpdate, applyUpdate } from '@/api/update'
-import { StatCard } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
 import { formatBytes } from '@/lib/utils'
-import type { DashboardStats } from '@/types'
+import { isMain, isEntry, serverLink, serverTitle, proxyIssue, routeStatus, routeLabels, routeTone } from '@/lib/network'
 
-const PLACEHOLDER: DashboardStats = {
-  totalUsers: 0, activeUsers: 0, totalTrafficGb: 0, uptime: '—',
-  hysteria: { installed: false, running: false, version: '', port: 0 },
-}
+const addActions = [
+  { icon: Users, label: 'Пользователь', to: '/users?new=1' },
+  { icon: Link2, label: 'Подписка', to: '/subscriptions?new=1' },
+  { icon: Cable, label: 'Прокси', to: '/proxies?new=1' },
+  { icon: Waypoints, label: 'Маршрут', to: '/cascade?new=1' },
+  { icon: Server, label: 'Сервер', to: '/servers?new=1' },
+]
 
-const CARD_STYLE = {
-  background: 'linear-gradient(180deg, #18181e 0%, #141418 100%)',
-  boxShadow: '0 0 0 1px rgba(255,255,255,0.07), 0 1px 2px rgba(0,0,0,0.4), 0 4px 16px rgba(0,0,0,0.25)',
+type Notice = { label: string, detail: string, to: string, tone: 'danger' | 'warning' | 'info' }
+function Notices({ items }: { items: Notice[] }) {
+  return <div className="divide-y divide-line">
+    {items.map(({ label, detail, to, tone }, i) => {
+      const Icon = tone === 'danger' ? CircleAlert : tone === 'warning' ? TriangleAlert : to.startsWith('/users') ? UserRoundX : to.startsWith('/settings') ? ArrowUpCircle : Earth
+      return <Link key={to + i} to={to} className="incident flex items-center py-4 px-5 gap-3 hover:bg-elevated">
+        <span className={'grid size-9 shrink-0 place-items-center rounded-[10px] ' + (tone === 'danger' ? 'bg-danger/10 text-danger' : tone === 'warning' ? 'bg-warning/10 text-warning' : 'bg-accent/10 text-accent')}>
+          <Icon size={18}/>
+        </span>
+        <div className="min-w-0 grow">
+          <h3 className="font-medium text-sm">{label}</h3>
+          <p className="mt-1 text-[13px] text-sub truncate" title={detail}>{detail}</p>
+        </div>
+        <ChevronRight className="text-dim shrink-0" size={16}/>
+      </Link>
+    })}
+  </div>
 }
 
 export function Dashboard() {
-  const qc = useQueryClient()
-  const { data = PLACEHOLDER, isError, isSuccess, isFetching: statsFetching, refetch: refetchStats } = useQuery({
-    queryKey: ['stats'],
-    queryFn: getStats,
-    placeholderData: (prev: typeof PLACEHOLDER | undefined) => prev ?? PLACEHOLDER,
-    refetchInterval: 10_000,
-  })
-
-  // Липкий флаг: появился — держится до первого успешного ответа сервера
-  const [offline, setOffline] = useState(false)
-  useEffect(() => {
-    if (isError) setOffline(true)
-    else if (isSuccess) setOffline(false)
-  }, [isError, isSuccess])
-
-  const { data: updateInfo, error: checkError, isFetching: checkingUpdate, refetch: recheckUpdate } = useQuery({
-    queryKey: ['update-check'],
-    queryFn: checkUpdate,
-    staleTime: 60 * 60 * 1000,
-    refetchInterval: 60 * 60 * 1000, // раз в час
-    retry: false,
-  })
-
-  const inv = () => qc.invalidateQueries({ queryKey: ['stats'] })
-  const invDelayed = () => setTimeout(inv, 600)
-  const installMut = useMutation({ mutationFn: installHysteria, onSuccess: inv })
-  const startMut   = useMutation({ mutationFn: startHysteria,   onSuccess: invDelayed })
-  const stopMut    = useMutation({ mutationFn: stopHysteria,    onSuccess: invDelayed })
-  const reloadMut  = useMutation({ mutationFn: reloadConfig,    onSuccess: invDelayed })
-  const updateMut = useMutation({
-    mutationFn: applyUpdate,
-    onSuccess: () => setTimeout(() => {
-      qc.invalidateQueries({ queryKey: ['panel-version'] })
-      qc.invalidateQueries({ queryKey: ['update-check'] })
-    }, 5000),
-  })
-
-  const { data: servers } = useQuery({ queryKey: ['servers'], queryFn: getServers })
-  const main = servers?.find(s => s.role === 'main_node1')
-  const hyError = stopMut.error?.message || startMut.error?.message || reloadMut.error?.message || installMut.error?.message
-
-  const hy = data.hysteria
-
-  return (
-    <div className="min-h-screen" style={{ padding: '40px 48px' }}>
-
-      {/* Заголовок страницы */}
-      <div className="flex items-start justify-between" style={{ marginBottom: 32 }}>
-        <div>
-          <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>
-            Главная
-          </h1>
-          {offline && (
-            <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>Нет соединения с сервером</p>
-          )}
-        </div>
-        <div className="flex items-center flex-wrap gap-2">
-          <RefreshStatus sources={['stats', 'servers', 'domains', 'panel-version']} />
-          <Button
-          size="sm"
-          variant="outline"
-          loading={checkingUpdate}
-          onClick={() => recheckUpdate()}
-        >
-          <RefreshCw className="w-3 h-3" />
-          {checkingUpdate ? 'Проверяем…' : checkError ? 'Повторить проверку'
-            : updateInfo?.currentVersion === 'dev' ? 'Проверить обновление'
-            : updateInfo && !updateInfo.updateAvailable
-            ? `Актуально ${updateInfo.currentVersion}`
-            : 'Проверить обновление'}
-        </Button>
-        </div>
-      </div>
-
-      {/* Баннер обновления */}
-      {(checkError || updateMut.error) && (
-        <p role="alert" className="mb-5 text-sm text-warning">
-          {checkError?.message || updateMut.error?.message}
-        </p>
-      )}
-      {!checkError && updateInfo?.updateAvailable && (
-        <div
-          className="rounded-2xl px-6 py-4 flex items-center justify-between"
-          style={{
-            background: 'linear-gradient(90deg, rgba(234,179,8,0.12) 0%, rgba(234,179,8,0.06) 100%)',
-            boxShadow: '0 0 0 1px rgba(234,179,8,0.25)',
-            marginBottom: 20,
-          }}
-        >
-          <div className="flex items-center gap-3">
-            <ArrowUpCircle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
-            <span className="text-[14px] text-sub">
-              Доступно обновление{' '}
-              <span className="text-text font-semibold">{updateInfo.latestVersion}</span>
-              <span className="text-dim"> (текущая {updateInfo.currentVersion})</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <a
-              href={updateInfo.releaseUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 text-[13px] text-dim hover:text-sub transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Что нового
-            </a>
-            {updateMut.isSuccess ? (
-              <span className="text-[13px] text-green-400">Перезапуск...</span>
-            ) : (
-              <Button
-                size="sm"
-                loading={updateMut.isPending}
-                onClick={() => updateMut.mutate()}
-                style={{ background: 'rgba(234,179,8,0.2)', borderColor: 'rgba(234,179,8,0.3)', color: '#fde047' }}
-              >
-                <Download className="w-3 h-3" /> Обновить
-              </Button>
-            )}
+  const [dialog, setDialog] = useState<'add' | 'alerts'>()
+  const stats = useQuery({ queryKey: ['stats'], queryFn: getStats, refetchInterval: 10000 })
+  const nodes = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 10000 })
+  const routes = useQuery({ queryKey: ['vpn-routes'], queryFn: getVPNRoutes, refetchInterval: 30000 })
+  const proxies = useQuery({ queryKey: ['proxies'], queryFn: getProxies, refetchInterval: 10000 })
+  const domains = useQuery({ queryKey: ['domains'], queryFn: getDomains, refetchInterval: 60000 })
+  const version = useQuery({ queryKey: ['panel-version'], queryFn: getPanelVersion })
+  const update = useQuery({ queryKey: ['update-check'], queryFn: checkUpdate, retry: false, staleTime: 3600000, refetchInterval: 3600000 })
+  const servers = nodes.data ?? []
+  const main = servers.find(isMain)
+  const data = stats.data
+  const domain = domains.data
+  const cert = domain?.main
+  const online = servers.filter(s => s.connectionStatus === 'online').length
+  const current = nodes.isSuccess && nodes.fetchStatus !== 'paused'
+  const validRoutes = current && routes.isSuccess && routes.fetchStatus !== 'paused'
+  const paths = (routes.data ?? []).map(r => routeStatus(r, servers, validRoutes))
+  const notices: Notice[] = []
+  const sources = [stats, nodes, routes, proxies, domains, version]
+  const failed = sources.flatMap((q, i) => q.isError || q.fetchStatus === 'paused'
+    ? [['сводка', 'серверы', 'маршруты', 'прокси', 'домены', 'версия панели'][i]] : [])
+  const loading = sources.some(q => q.isPending && q.fetchStatus !== 'paused')
+  if (current) for (const s of servers) {
+    const issue = s.connectionStatus === 'offline' ? 'Нет связи с агентом'
+      : s.connectionStatus === 'delayed' ? 'Задержка отчёта агента'
+      : s.role !== 'main' && !s.hy2Running ? 'VPN не запущен' : ''
+    if (issue) notices.push({ label: issue, detail: serverTitle(s), to: serverLink(s.id, s.connectionStatus === 'online' ? 'service' : 'logs'), tone: s.connectionStatus === 'delayed' ? 'warning' : 'danger' })
+  }
+  if (validRoutes) for (const path of paths) {
+    if (path.state === 'working' || path.stopped) continue
+    notices.push({ label: routeLabels[path.state], detail: path.route.name, to: '/cascade?route=' + path.route.id,
+      tone: routeTone(path.state) === 'danger' ? 'danger' : 'warning' })
+  }
+  if (domains.isSuccess && cert) {
+    const expires = cert.certExpiry ? Date.parse(cert.certExpiry) - Date.now() : Infinity
+    const issue = cert.error || cert.state === 'error' ? 'Ошибка сертификата' : expires <= 0 ? 'Сертификат истёк'
+      : expires <= 7 * 86400000 ? 'Сертификат скоро истечёт' : ''
+    if (issue) notices.push({ label: issue, detail: cert.domain || 'Main', to: '/settings#main-domain', tone: expires > 0 && !cert.error ? 'warning' : 'danger' })
+  }
+  if (proxies.isSuccess && proxies.fetchStatus !== 'paused') for (const p of proxies.data) {
+    const issue = proxyIssue(p)
+    if (issue) notices.push({ label: issue, detail: 'Прокси «' + p.name + '»', to: '/proxies?check=' + p.id, tone: 'warning' })
+  }
+  if (update.isSuccess && update.data.updateAvailable) notices.push({ label: 'Доступно обновление', detail: update.data.latestVersion, to: '/settings#updates', tone: 'info' })
+  const restricted = paths.filter(p => p.checks?.restricted || p.partial)
+  if (restricted.length) notices.push({ label: 'Ограничения сервисов', detail: 'Затронуто маршрутов — ' + restricted.length, to: '/cascade?issues=1', tone: 'info' })
+  if (stats.isSuccess && stats.data.totalUsers > stats.data.activeUsers) notices.push({ label: 'Без доступа к VPN', detail: 'Пользователей — ' + (stats.data.totalUsers - stats.data.activeUsers), to: '/users?status=blocked', tone: 'info' })
+  const metrics = [
+    { label: 'Серверы', value: current ? online : '—', total: current ? servers.length : undefined, detail: 'в сети', icon: Server, color: 'bg-accent/10 text-accent', to: '/servers' },
+    { label: 'Пользователи', value: data?.activeUsers, total: data?.totalUsers, detail: 'с доступом', icon: Users, color: 'bg-violet/10 text-violet', to: '/users' },
+    { label: 'Прокси', value: proxies.isSuccess && proxies.fetchStatus !== 'paused' ? proxies.data.filter(p => p.state === 'running').length : '—', total: proxies.data?.length, detail: 'запущено', icon: Cable, color: 'bg-success/10 text-success', to: '/proxies' },
+    { label: 'Трафик VPN', value: data && formatBytes(data.totalTrafficGb), detail: 'всего', icon: Activity, color: 'bg-warning/10 text-warning', to: '/users' },
+  ]
+  const settings = [
+    { label: 'Роль Main', detail: main ? main.role === 'main_node1' ? 'Панель и вход VPN' : 'Только панель' : '—', icon: Server, to: main ? serverLink(main.id) : '/servers' },
+    { label: 'Домен и DNS', detail: domain ? domain.domain || 'Настроить' : '—', icon: Globe2, to: '/settings#main-domain' },
+    { label: 'Сертификат TLS', detail: cert?.error || cert?.state === 'error' ? 'Ошибка' : cert?.certExpiry && Date.parse(cert.certExpiry) <= Date.now() ? 'Истёк' : cert?.state === 'active' ? 'Автопродление' : cert?.state === 'issuing' ? 'Выпуск…' : cert?.certSource === 'external' ? 'Внешний' : domain ? 'Настроить' : '—', icon: ShieldCheck, to: '/settings#main-domain' },
+    { label: 'Обновления', detail: update.isError ? 'Проверить' : update.data?.updateAvailable ? 'Доступна ' + update.data.latestVersion : version.data?.currentVersion || '—', icon: ArrowUpCircle, to: '/settings#updates' },
+  ]
+  return <div className="page overview">
+    <PageHeader title="Обзор сети"
+      description={<span className="flex items-center gap-2"><Clock3 size={14}/>{stats.isError ? 'Нет свежей сводки' : stats.dataUpdatedAt ? 'Обновлено в ' + new Date(stats.dataUpdatedAt).toLocaleTimeString('ru') : 'Загружаем сводку…'}</span>}
+      action={<>
+        <RefreshStatus sources={['stats', 'servers', 'domains', 'panel-version', 'proxies', 'vpn-routes']} />
+        <Button onClick={() => setDialog('add')}><Plus size={17}/>Добавить</Button>
+      </>}/>
+    {!!failed.length && <p role="alert" className="notice text-warning">Не удалось обновить данные ({failed.join(', ')}). Сохранённые значения могли устареть.</p>}
+    {stats.isSuccess && data?.totalUsers === 0 && <div className="surface mb-5 p-5 flex flex-wrap items-center gap-4">
+      <KeyRound size={20} className="text-accent"/><h2 className="font-semibold">Первое подключение</h2>
+      <Link to="/settings#main-domain" className="text-link">Проверить DNS и TLS</Link>
+      {!servers.some(isEntry) && <Link to="/servers?new=1" className="text-link">Подключить вход</Link>}
+      <Link to="/users?new=1" className="text-link">Создать пользователя</Link>
+      <Link to="/subscriptions?new=1" className="text-link">Выдать подписку</Link>
+    </div>}
+    <section aria-label="Сводка" className="metrics surface grid grid-cols-2 md:grid-cols-4 mb-5">
+      {metrics.map(({ label, value, total, detail, icon: Icon, color, to }) => <Link key={label} to={to}
+        className="group flex items-start gap-3 p-4 xl:p-5 relative border-line even:border-l md:not-first:border-l max-md:nth-[n+3]:border-t">
+        <span className={'hidden sm:grid size-10 rounded-xl place-items-center shrink-0 ' + color}><Icon size={21} strokeWidth={1.85}/></span>
+        <div className="min-w-0">
+          <h2 className="text-sub text-[13px] font-medium group-hover:text-accent">{label}</h2>
+          <div className="mt-1 flex gap-x-2 gap-y-0.5 flex-wrap items-baseline">
+            <strong className="text-[23px] sm:text-[27px] leading-tight tracking-tight font-semibold">{value ?? '—'}
+              {total !== undefined && <span className="text-dim text-lg font-normal"> / {total}</span>}
+            </strong>
+            <span className="text-xs text-sub">{detail}</span>
           </div>
         </div>
-      )}
+      </Link>)}
+    </section>
 
-      {/* Статистика */}
-      <div className="grid grid-cols-4 gap-5" style={{ marginBottom: 28 }}>
-        <StatCard
-          label="Пользователей"
-          value={data.totalUsers}
-          sub="всего учётных записей"
-          icon={<Users className="w-4 h-4" strokeWidth={1.5} />}
-        />
-        <StatCard
-          label="С доступом к VPN"
-          value={data.activeUsers}
-          sub="с учётом срока и лимита"
-          icon={<Activity className="w-4 h-4" strokeWidth={1.5} />}
-        />
-        <StatCard
-          label="Трафик"
-          value={formatBytes(data.totalTrafficGb)}
-          sub="суммарно"
-          icon={<HardDrive className="w-4 h-4" strokeWidth={1.5} />}
-        />
-        <StatCard
-          label="Аптайм"
-          value={data.uptime}
-          sub="сервиса"
-          icon={<Clock className="w-4 h-4" strokeWidth={1.5} />}
-        />
-      </div>
-
-      <DomainSettingsCard />
-
-      {main && data !== PLACEHOLDER && (
-      <div className="rounded-2xl" style={{ ...CARD_STYLE, marginBottom: 20 }}>
-        <div className="px-7 py-5 flex flex-wrap gap-3 items-center justify-between"
-          style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <div className="flex items-center gap-4">
-            <span className="text-[15px] font-medium text-text">VPN на Main</span>
-            <Badge dot variant={hy.running ? 'success' : hy.installed ? 'warning' : 'muted'}>
-              {hy.running ? 'Работает' : hy.installed ? 'Остановлен' : 'Не установлен'}
-            </Badge>
-            <button
-              onClick={() => refetchStats()}
-              disabled={statsFetching}
-              title="Обновить статус"
-              className="rounded-lg p-1 transition-colors hover:bg-white/5 disabled:opacity-40"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-dim ${statsFetching ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            {!hy.installed ? (
-              <Button size="sm" loading={installMut.isPending} onClick={() => installMut.mutate()}>
-                <Download className="w-3 h-3" /> Установить
-              </Button>
-            ) : (
-              <>
-                {hy.running ? (
-                  <Button size="sm" variant="outline" loading={stopMut.isPending} onClick={() => stopMut.mutate()}>
-                    <Square className="w-3 h-3" /> Остановить VPN
-                  </Button>
-                ) : (
-                  <Button size="sm" loading={startMut.isPending} onClick={() => startMut.mutate()}>
-                    <Play className="w-3 h-3" /> Запустить
-                  </Button>
-                )}
-                <Button size="sm" variant="outline" loading={reloadMut.isPending} onClick={() => reloadMut.mutate()}>
-                  <RefreshCw className="w-3 h-3" /> Перезапустить VPN
-                </Button>
-              </>
-            )}
-          </div>
+    <div className="overview-grid grid gap-5 min-[1140px]:grid-cols-[minmax(0,2fr)_minmax(315px,1fr)] items-start">
+      <section className="surface self-stretch max-[1140px]:order-2">
+        <header className="section-heading">
+          <h2>Схема маршрутов</h2>
+          <Link className="text-link" to="/cascade">Все маршруты <ArrowRight size={15}/></Link>
+        </header>
+        {paths.length ? <Topology paths={paths}/> : <div className="route-grid min-h-56 p-6 text-center grid place-content-center gap-3">
+          <Waypoints className="mx-auto text-accent" size={28}/>
+          {!validRoutes ? <p>{loading ? 'Загрузка маршрутов…' : 'Схема недоступна'}</p> : <>
+            <h3 className="font-semibold">Общих маршрутов пока нет</h3>
+            <Link to="/cascade" className="text-link justify-center">Настроить пути для подписок</Link>
+            <Link to="/cascade?tab=links" className="text-link justify-center">Одиночные ссылки</Link>
+          </>}
+        </div>}
+      </section>
+      <section className="surface self-stretch flex flex-col max-[1140px]:order-1">
+        <header className="section-heading border-b border-line">
+          <h2>Требует внимания</h2>
+          {!!notices.length && <span className="px-2 py-0.5 rounded-md bg-hover text-sub font-medium text-xs">{notices.length}</span>}
+        </header>
+        {notices.length ? <Notices items={notices.slice(0, 3)}/> : <div className="p-6 text-sm text-sub flex items-center gap-2">
+          {failed.length || loading ? 'Ожидаем свежие данные' : <><CheckCircle2 size={19} className="text-success"/>По текущим проверкам проблем нет</>}
+        </div>}
+        <div className="mt-auto flex flex-wrap gap-3 justify-between px-5 py-3.5 border-t border-line">
+          <Link className="text-link" to="/logs">Открыть логи <ArrowRight size={14}/></Link>
+          {notices.length > 3 && <button className="text-link" onClick={() => setDialog('alerts')}>Показать все</button>}
         </div>
-
-        <div className="px-7 py-6">
-          <div className="flex items-center gap-8 text-[14px] text-dim">
-            <span>Hysteria2 <span className="text-sub font-medium">{hy.version || '—'}</span></span>
-            <span>UDP <span className="text-sub font-medium">{hy.port || '—'}</span></span>
-            <span>{main.publicIp}</span>
-          </div>
-
-          {hyError && (
-            <div
-              className="mt-4 rounded-xl px-4 py-3 text-[13px]"
-              style={{ background: 'rgba(239,68,68,0.1)', color: '#f87171', boxShadow: '0 0 0 1px rgba(239,68,68,0.25)' }}
-            >
-              {hyError}
-            </div>
-          )}
-
+      </section>
+      <section className="surface self-stretch max-[1140px]:order-3">
+        <header className="section-heading border-b border-line"><h2>Серверы</h2><Link to="/servers" className="text-link">Все серверы <ArrowRight size={15}/></Link></header>
+        {servers.length ? <ServerList servers={servers.slice(0, 5)} current={current}/> : <div className="p-5 text-sm text-sub">
+          {current ? <Link className="text-link" to="/servers?new=1">Подключить первый сервер</Link> : nodes.isPending ? 'Загрузка…' : 'Нет связи с панелью'}
+        </div>}
+      </section>
+      <section className="surface max-[1140px]:order-4">
+        <header className="section-heading border-b border-line">
+          <h2>Панель</h2>
+          <Link to="/settings" className="text-link">Настройки <ArrowRight size={15}/></Link>
+        </header>
+        <div className="panel-links divide-y divide-line px-5">
+          {settings.map(({ label, detail, icon: Icon, to }) => <Link key={label} to={to} className="flex gap-2 py-3 items-center text-[13px] hover:text-accent">
+            <Icon size={16} className="text-sub shrink-0"/><span className="shrink-0">{label}</span>
+            <span className="ml-auto truncate text-sub" title={detail}>{detail}</span>
+          </Link>)}
+          <div className="py-3 text-xs text-sub flex gap-2 items-center"><Clock3 size={14}/>Время работы панели<span className="ml-auto">{data?.uptime ?? '—'}</span></div>
         </div>
-      </div>
-      )}
-
-      {/* Подсказка для пустого состояния */}
-      {data.totalUsers === 0 && (
-        <div className="rounded-2xl" style={CARD_STYLE}>
-          <div className="px-7 py-6">
-            <p className="text-[12px] font-semibold text-dim uppercase tracking-[0.06em]" style={{ marginBottom: 18 }}>С чего начать</p>
-            <ol className="space-y-4">
-              {[
-                ['Домен и сертификаты', 'Проверьте DNS и включите автоматический выпуск на этой странице'],
-                ['Пользователи', 'Создайте первого пользователя — пароль генерируется автоматически'],
-                ['Подписки', 'Создайте подписку и передайте base64-ссылку клиенту'],
-              ].map(([section, desc], i) => (
-                <li key={i} className="flex gap-3">
-                  <span className="text-[13px] text-dim font-medium tabular-nums" style={{ marginTop: 2 }}>{i + 1}.</span>
-                  <span className="text-[14px] text-sub">
-                    <span className="text-text font-medium">{section}</span>
-                    {' — '}{desc}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </div>
-      )}
+      </section>
     </div>
-  )
+    {dialog && <Dialog open title={dialog === 'add' ? 'Что добавить' : 'Требует внимания'} onClose={() => setDialog(undefined)}>
+      {dialog === 'alerts' ? <Notices items={notices}/> : addActions.map(({ label, icon: Icon, to }) =>
+        <Link key={to} to={to} className="nav-item py-3"><Icon className="text-accent" size={18}/>{label}<ChevronRight size={15} className="ml-auto"/></Link>)}
+    </Dialog>}
+  </div>
 }

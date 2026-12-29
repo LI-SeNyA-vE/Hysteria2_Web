@@ -49,7 +49,7 @@ export function CertificateDNSFields({ id, domain, wildcard, result, pending, er
     !/^[0-9.]+$/.test(domain) && domain.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))
   const suffix = domain.slice(domain.indexOf('.') + 1)
   return (
-    <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.025] p-4 text-[13px] leading-relaxed text-sub">
+    <div className="space-y-2 rounded-xl border border-line bg-elevated p-4 text-[13px] leading-relaxed text-sub">
       <h5 className="font-medium text-text">DNS у регистратора</h5>
       <p>Добавь запись для {wildcard ? 'всех входных узлов' : 'домена панели'}. {wildcard && 'Запись должна вести на Main.'} TTL оставь по умолчанию.</p>
       {valid ? (

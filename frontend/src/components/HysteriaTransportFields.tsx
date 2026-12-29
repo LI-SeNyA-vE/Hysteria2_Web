@@ -1,3 +1,4 @@
+import { Switch } from '@/components/ui/switch'
 import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import type { HysteriaQUIC, HysteriaTransport } from '@/types'
@@ -37,7 +38,7 @@ export function HysteriaTransportFields({ section, value, onChange, hasBandwidth
             <label htmlFor="congestion-control">Управление перегрузкой</label>
             <FieldHelp label="Управление перегрузкой" text="BBR оценивает пропускную способность и задержку. Reno наращивает скорость осторожнее и снижает её при потерях. Для обычной работы оставь BBR. Оба режима действуют только там, где не используется Brutal." />
           </div>
-          <select id="congestion-control" className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion?.type ?? 'bbr'}
+          <select id="congestion-control" className="w-full rounded-xl control" value={value.congestion?.type ?? 'bbr'}
             onChange={e => {
               const type = e.target.value
               update({ congestion: type === 'bbr' || type === 'reno' ? { type } : undefined })
@@ -52,7 +53,7 @@ export function HysteriaTransportFields({ section, value, onChange, hasBandwidth
               <label htmlFor="bbr-profile">Профиль BBR</label>
               <FieldHelp label="Профиль BBR" text="Начни со стандартного. Меняй профиль только после замеров скорости и задержки под нагрузкой." />
             </div>
-            <select id="bbr-profile" className="w-full rounded-xl bg-[#25252d] p-3" value={value.congestion?.bbrProfile ?? 'standard'}
+            <select id="bbr-profile" className="w-full rounded-xl control" value={value.congestion?.bbrProfile ?? 'standard'}
               onChange={e => update({ congestion: { type: 'bbr', bbrProfile: e.target.value as 'standard' | 'conservative' | 'aggressive' } })}>
               <option value="standard">Стандартный</option>
               <option value="conservative">Консервативный</option>
@@ -118,13 +119,9 @@ function Toggle({ label, hint, checked, onChange, disabled }: {
   disabled?: boolean
 }) {
   return (
-    <div className="flex items-center justify-between gap-5 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3.5 text-[13px] text-sub">
+    <div className="flex items-center justify-between gap-5 rounded-xl border border-line bg-elevated px-4 py-3.5 text-[13px] text-sub">
       <span className="flex items-center gap-2 font-medium text-text">{label}<FieldHelp label={label} text={hint} /></span>
-      <label className="relative shrink-0">
-        <input type="checkbox" role="switch" aria-label={label} className="peer sr-only" checked={checked} disabled={disabled}
-          onChange={e => onChange(e.target.checked)} />
-        <span aria-hidden="true" className="relative block h-6 w-11 rounded-full border border-white/15 bg-white/10 transition-colors after:absolute after:start-1 after:top-[3px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-accent peer-checked:after:translate-x-5 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent peer-disabled:opacity-50" />
-      </label>
+      <Switch className="shrink-0" label={label} checked={checked} disabled={disabled} onCheckedChange={onChange}/>
     </div>
   )
 }

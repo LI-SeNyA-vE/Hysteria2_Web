@@ -1,16 +1,18 @@
-import { Outlet, Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Outlet, Navigate, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 
 export function AppLayout() {
-  const token = localStorage.getItem('auth_token')
-  if (!token) return <Navigate to="/login" replace />
+  const { pathname, search, hash } = useLocation()
+  useEffect(() => {
+    if (!hash) window.scrollTo(0, 0)
+    document.title = (document.querySelector('main h1')?.textContent || 'Управление VPN') + ' · H2 Panel'
+  }, [pathname, hash])
+  if (!localStorage.getItem('auth_token')) return <Navigate to="/login" state={{ from: pathname + search + hash }} replace />
 
-  return (
-    <div className="flex h-screen bg-bg overflow-hidden">
-      <Sidebar />
-      <main className="flex-1 overflow-y-auto bg-bg">
-        <Outlet />
-      </main>
-    </div>
-  )
+  return <div className="min-h-dvh lg:grid lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[238px_minmax(0,1fr)]">
+    <a className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-layer focus:p-3" href="#content">К содержимому</a>
+    <Sidebar />
+    <main id="content" className="min-w-0"><Outlet /></main>
+  </div>
 }

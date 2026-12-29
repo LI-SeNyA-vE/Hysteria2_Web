@@ -47,6 +47,7 @@ export function FieldHelp({ label, text, id }: { label: string; text: string; id
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         event.stopPropagation()
         pinned.current = false
         setOpen(false)
@@ -68,7 +69,7 @@ export function FieldHelp({ label, text, id }: { label: string; text: string; id
   return (
     <>
       <button ref={trigger} type="button" aria-label={`Справка: ${label}`} aria-describedby={open ? tooltipId : undefined}
-        className="inline-flex h-6 w-6 shrink-0 cursor-help items-center justify-center rounded-full border border-[#a698f9]/35 bg-[#a698f9]/10 text-[#c5bcff] hover:bg-[#a698f9]/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b5a8ff]"
+        className="inline-flex h-6 w-6 shrink-0 cursor-help items-center justify-center rounded-full border border-line bg-elevated text-accent hover:bg-active"
         onPointerEnter={event => { if (event.pointerType === 'mouse') show() }}
         onPointerLeave={hide} onFocus={show} onBlur={() => { pinned.current = false; hide() }}
         onClick={() => { pinned.current = !pinned.current; if (pinned.current) show(); else setOpen(false) }}>
@@ -77,10 +78,10 @@ export function FieldHelp({ label, text, id }: { label: string; text: string; id
       {open && createPortal(
         <div ref={popup} role="tooltip" id={tooltipId} style={position}
           onPointerEnter={() => window.clearTimeout(hideTimer.current)} onPointerLeave={hide}
-          className="fixed z-[80] rounded-xl border border-[#a698f9]/40 bg-[#262432] px-3.5 py-3 text-left text-[13px] leading-relaxed text-[#eeebfc] shadow-xl">
+          className="fixed z-[80] rounded-xl border border-line bg-layer px-3.5 py-3 text-left text-[13px] leading-relaxed text-text shadow-xl">
           {text}
         </div>,
-        document.body,
+        trigger.current?.closest('dialog') ?? document.body,
       )}
     </>
   )

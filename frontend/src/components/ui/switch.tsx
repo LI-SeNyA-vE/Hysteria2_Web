@@ -19,10 +19,7 @@ export function Switch({ label, checked, onCheckedChange, disabled, className }:
       onClick={() => onCheckedChange(!checked)}
       className={cn('relative w-10 h-[22px] rounded-full cursor-pointer transition-all duration-200',
         'disabled:opacity-40 disabled:cursor-not-allowed', className)}
-      style={{
-        background: checked ? 'linear-gradient(135deg, #8a7ef8, #6a5fe6)' : 'rgba(255,255,255,0.08)',
-        boxShadow: checked ? '0 0 10px rgba(124,111,247,0.4), 0 0 0 1px rgba(138,126,248,0.3)' : '0 0 0 1px rgba(255,255,255,0.1)',
-      }}
+      style={{ background: checked ? 'var(--primary)' : 'var(--color-dim)' }}
     >
       <span
         className={cn(
