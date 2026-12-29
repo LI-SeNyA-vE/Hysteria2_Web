@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/proxy"
 )
 
 var denied = []netip.Prefix{
@@ -68,7 +70,7 @@ func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error)
 		}
 	}
 	for _, ip := range ips {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(p)))
+		conn, err := t.connect(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(p)))
 		if err == nil {
 			return meter{conn, t}, nil
 		}
@@ -76,10 +78,32 @@ func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error)
 	return nil, errors.New("no public destination")
 }
 
-func (t *task) serve(c net.Conn) {
+func (t *task) connect(ctx context.Context, network, addr string) (net.Conn, error) {
+	if t.cfg.ExitID == 0 {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	if t.route == nil || t.cfg.RouteID == 0 {
+		return nil, net.ErrClosed
+	}
+	endpoint := t.route(t.cfg.RouteID, t.cfg.ExitID)
+	if endpoint == "" {
+		return nil, net.ErrClosed
+	}
+	d, err := proxy.SOCKS5("tcp", endpoint, nil, proxy.Direct)
+	if err != nil {
+		return nil, err
+	}
+	return d.(proxy.ContextDialer).DialContext(ctx, "tcp", addr)
+}
+
+func serveAccounts(c net.Conn, accounts []*task) {
 	_ = c.SetDeadline(time.Now().Add(12 * time.Second))
-	if t.cfg.Kind == "socks5" {
-		t.socks(c)
+	if accounts[0].cfg.Kind == "mtproto" {
+		dispatchTelegram(c, accounts)
+		return
+	}
+	if accounts[0].cfg.Kind == "socks5" {
+		socks(c, accounts)
 		return
 	}
 	limit := &io.LimitedReader{R: c, N: 32 << 10}
@@ -88,11 +112,18 @@ func (t *task) serve(c net.Conn) {
 	if err != nil {
 		return
 	}
-	expected := "Basic " + base64.StdEncoding.EncodeToString([]byte(t.cfg.Login+":"+t.cfg.Secret))
-	if subtle.ConstantTimeCompare([]byte(req.Header.Get("Proxy-Authorization")), []byte(expected)) != 1 {
+	var t *task
+	for _, a := range accounts {
+		expected := "Basic " + base64.StdEncoding.EncodeToString([]byte(a.cfg.Login+":"+a.cfg.Secret))
+		if subtle.ConstantTimeCompare([]byte(req.Header.Get("Proxy-Authorization")), []byte(expected)) == 1 {
+			t = a
+		}
+	}
+	if t == nil || t.ctx.Err() != nil {
 		io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Proxy\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return
 	}
+	defer context.AfterFunc(t.ctx, func() { c.Close() })()
 	limit.N = 1 << 62
 	_ = c.SetDeadline(time.Now().Add(15 * time.Minute))
 	if req.Method == "CONNECT" {
@@ -129,7 +160,7 @@ func (t *task) serve(c net.Conn) {
 	_ = resp.Write(c)
 }
 
-func (t *task) socks(c net.Conn) {
+func socks(c net.Conn, accounts []*task) {
 	take := func(n int) []byte {
 		b := make([]byte, n)
 		if _, err := io.ReadFull(c, b); err != nil {
@@ -158,10 +189,17 @@ func (t *task) socks(c net.Conn) {
 		return
 	}
 	login, password := field(), field()
-	if subtle.ConstantTimeCompare([]byte(password), []byte(t.cfg.Secret)) != 1 || login != t.cfg.Login {
+	var t *task
+	for _, a := range accounts {
+		if subtle.ConstantTimeCompare([]byte(password), []byte(a.cfg.Secret)) == 1 && login == a.cfg.Login {
+			t = a
+		}
+	}
+	if t == nil || t.ctx.Err() != nil {
 		c.Write([]byte{1, 1})
 		return
 	}
+	defer context.AfterFunc(t.ctx, func() { c.Close() })()
 	c.Write([]byte{1, 0})
 	h := take(4)
 	reply := func(code byte) { c.Write([]byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0}) }

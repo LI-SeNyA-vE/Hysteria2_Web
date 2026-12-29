@@ -9,12 +9,22 @@ import (
 	"hysteria2-web/internal/models"
 )
 
-func (r *Registry) proxyList(id uint) []models.AppProxy {
+func (r *Registry) proxyList(id uint, shared bool) []models.AppProxy {
 	var list []models.AppProxy
 	if r.db.Where("server_id = ? AND enabled = ?", id, true).Find(&list).Error != nil {
 		return nil
 	}
-	return list
+	var result []models.AppProxy
+	for _, p := range list {
+		if p.RouteID != 0 {
+			var v models.VPNRoute
+			if !shared || r.db.First(&v, p.RouteID).Error != nil || v.EntryID != id || v.ExitID != p.ExitID {
+				continue
+			}
+		}
+		result = append(result, p)
+	}
+	return result
 }
 
 // Reports are cumulative. Retries and late packets must not double-count usage.
@@ -27,7 +37,7 @@ func (r *Registry) saveReports(server uint, reports []appproxy.Report) {
 			continue
 		}
 		switch v.State {
-		case "running", "busy", "linux", "error", "offline", "limit", "expired":
+		case "route", "running", "busy", "linux", "error", "offline", "limit", "expired":
 		default:
 			continue
 		}
@@ -53,7 +63,7 @@ func (r *Registry) RunProxies(ctx context.Context, m *appproxy.Manager) {
 		var main models.Server
 		if r.db.Where("name = ?", "main").First(&main).Error == nil {
 			r.saveReports(main.ID, m.Reports())
-			m.Apply(r.proxyList(main.ID))
+			m.Apply(r.proxyList(main.ID, true))
 		}
 		select {
 		case <-ctx.Done():

@@ -9,9 +9,11 @@ type AppProxy struct {
 	Checked      *time.Time `json:"checked,omitempty"`
 	Reachable    bool       `json:"reachable"`
 
+	RouteID     uint       `json:"routeId"`
+	ExitID      uint       `json:"exitId"`
 	ID          uint       `json:"id" gorm:"primaryKey"`
-	ServerID    uint       `json:"serverId" gorm:"uniqueIndex:proxy_listener"`
-	Port        int        `json:"port" gorm:"uniqueIndex:proxy_listener"`
+	ServerID    uint       `json:"serverId" gorm:"index:proxy_endpoint"`
+	Port        int        `json:"port" gorm:"index:proxy_endpoint"`
 	Name        string     `json:"name"`
 	Kind        string     `json:"kind"`
 	Login       string     `json:"login"`

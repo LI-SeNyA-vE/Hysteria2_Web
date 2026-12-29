@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Pencil, Trash2, QrCode, Copy, Check, Users as UsersIcon, Search } from 'lucide-react'
@@ -96,10 +97,13 @@ export function Users() {
           </h1>
           <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>{users.length} записей</p>
         </div>
-        <Button size="md" onClick={() => setCreateOpen(true)}>
+        <div className="flex items-center flex-wrap gap-2">
+          <RefreshStatus sources={['users', 'servers']} />
+          <Button size="md" onClick={() => setCreateOpen(true)}>
           <Plus className="w-4 h-4" />
           Создать
         </Button>
+        </div>
       </div>
 
       {/* Поиск */}

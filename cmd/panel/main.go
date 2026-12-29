@@ -146,7 +146,11 @@ func main() {
 	if reg != nil && mgr != nil {
 		proxyCert = mgr.LoadManagedTLSCertificate
 	}
-	proxies := appproxy.New(ctx, proxyCert)
+	var routeSOCKS func(uint, uint) string
+	if mgr != nil {
+		routeSOCKS = mgr.RouteSOCKS
+	}
+	proxies := appproxy.New(ctx, proxyCert, routeSOCKS)
 	firewallDone := make(chan struct{})
 	go func() { defer close(firewallDone); proxies.RunFirewall(cfg.DataDir, cfg.Firewall == "off") }()
 	if cfg.IsNode() && mgr != nil {

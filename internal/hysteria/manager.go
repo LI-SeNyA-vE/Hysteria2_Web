@@ -288,7 +288,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 			return err
 		}
 	}
-	if nc.Run || nc.Cascade != nil {
+	if nc.Run || nc.Cascade != nil || len(nc.Routes) > 0 {
 		if !m.isBinaryInstalled() {
 			if err := m.downloadBinary(ctx); err != nil {
 				return fmt.Errorf("скачивание hysteria2: %w", err)

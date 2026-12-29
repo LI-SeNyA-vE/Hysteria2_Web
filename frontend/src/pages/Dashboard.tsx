@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Activity, Users, HardDrive, Clock, Play, Square, Download, RefreshCw, ArrowUpCircle, ExternalLink } from 'lucide-react'
@@ -78,7 +79,9 @@ export function Dashboard() {
             <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>Нет соединения с сервером</p>
           )}
         </div>
-        <Button
+        <div className="flex items-center flex-wrap gap-2">
+          <RefreshStatus sources={['stats', 'servers', 'domains', 'panel-version']} />
+          <Button
           size="sm"
           variant="outline"
           loading={checkingUpdate}
@@ -91,6 +94,7 @@ export function Dashboard() {
             ? `Актуально ${updateInfo.currentVersion}`
             : 'Проверить обновление'}
         </Button>
+        </div>
       </div>
 
       {/* Баннер обновления */}

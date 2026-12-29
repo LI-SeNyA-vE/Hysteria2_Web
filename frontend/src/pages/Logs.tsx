@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CalendarRange, Pause, Play, RotateCcw, Search } from 'lucide-react'
@@ -40,11 +41,14 @@ export function Logs() {
           <h1 className="text-[22px] font-semibold tracking-tight">Логи</h1>
           <p className="text-[13px] text-sub mt-1">Последние 1 000 строк каждого источника с момента запуска панели</p>
         </div>
-        <button className={control + ' flex items-center gap-2 shrink-0'} disabled={!data && !snapshot}
+        <div className="flex items-center flex-wrap gap-2">
+          {!snapshot && <RefreshStatus sources={['logs']} />}
+          <button className={control + ' flex items-center gap-2 shrink-0'} disabled={!data && !snapshot}
           onClick={() => setSnapshot(snapshot ? null : lines)}>
           {snapshot ? <Play size={14} /> : <Pause size={14} />}
           {snapshot ? 'Продолжить' : 'Пауза'}
         </button>
+        </div>
       </header>
       <div className="flex gap-2 items-center mb-4">
         {(Object.keys(sources) as Source[]).map(id => (

@@ -36,6 +36,7 @@ type HeartbeatRequest struct {
 	Remote            string               `json:"-"`
 	SupportsChecks    bool                 `json:"supportsChecks,omitempty"`
 	MainResults       []ProxyCheck         `json:"mainResults,omitempty"`
+	SharedProxies     bool                 `json:"sharedProxies,omitempty"`
 	SupportsProxies   bool                 `json:"supportsProxies,omitempty"`
 	ProxyReports      []appproxy.Report    `json:"proxyReports,omitempty"`
 	TLS               *hysteria.ACMEStatus `json:"tls,omitempty"`

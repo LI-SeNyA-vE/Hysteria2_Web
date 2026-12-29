@@ -10,6 +10,7 @@ import (
 )
 
 type localRoute struct {
+	exit  uint
 	id    uint
 	addr  string
 	users map[string]string
@@ -31,6 +32,7 @@ func (m *Manager) prepareRoutes(nc NodeConfig) (*outboundCfg, []*supervisor, err
 	for _, path := range nc.Routes {
 		local := localRoute{id: path.ID, users: path.Users}
 		if c := path.Client; c != nil {
+			local.exit = c.ExitID
 			if ob.Addr != "" && c.ExitID == ob.ExitID {
 				local.addr = ob.Addr
 			} else {
@@ -112,4 +114,18 @@ func (m *Manager) ShutdownClients() {
 	for _, c := range m.routeClients {
 		c.stop()
 	}
+}
+
+// RouteSOCKS only returns a tunnel belonging to this exact entry path.
+func (m *Manager) RouteSOCKS(id, exit uint) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.currentCascade != nil && exit != 0 {
+		for _, r := range m.currentCascade.routes {
+			if r.id == id && r.exit == exit {
+				return r.addr
+			}
+		}
+	}
+	return ""
 }

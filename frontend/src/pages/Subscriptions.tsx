@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Copy, Check, Trash2, ExternalLink, Link2, QrCode } from 'lucide-react'
@@ -49,9 +50,12 @@ export function Subscriptions() {
           <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>Подписки</h1>
           <p className="text-[13px] text-dim" style={{ marginTop: 6 }}>Base64-ссылки для клиентов</p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
+        <div className="flex items-center flex-wrap gap-2">
+          <RefreshStatus sources={['subscriptions', 'users']} />
+          <Button onClick={() => setCreateOpen(true)}>
           <Plus className="w-4 h-4" /> Создать
         </Button>
+        </div>
       </div>
 
       <div style={TABLE_BOX}>

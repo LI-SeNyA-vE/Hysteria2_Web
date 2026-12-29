@@ -57,6 +57,11 @@ func Open(dsn, dataDir string) (*DB, error) {
 		return nil, fmt.Errorf("миграция: %w", err)
 	}
 
+	if g.Migrator().HasIndex(&models.AppProxy{}, "proxy_listener") {
+		if err := g.Migrator().DropIndex(&models.AppProxy{}, "proxy_listener"); err != nil {
+			return nil, err
+		}
+	}
 	if err := g.Transaction(func(tx *gorm.DB) error { return syncRouteNames(tx, 0) }); err != nil {
 		return nil, fmt.Errorf("названия маршрутов: %w", err)
 	}

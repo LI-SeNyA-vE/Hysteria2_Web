@@ -1,6 +1,7 @@
 export type ServerRole = 'main' | 'node1' | 'node2' | 'main_node1'
 
 export interface Server {
+  sharedProxies?: boolean
   supportsProxies?: boolean
   connectionStatus: 'online' | 'delayed' | 'offline'
   cascadeTarget: string

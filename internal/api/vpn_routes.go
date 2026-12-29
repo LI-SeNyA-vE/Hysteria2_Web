@@ -22,6 +22,8 @@ func (s *Server) listVPNRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
+	proxyWrite.Lock()
+	defer proxyWrite.Unlock()
 	var in struct {
 		ID       uint   `json:"id"`
 		AutoName *bool  `json:"autoName"`
@@ -73,6 +75,10 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.EntryID != in.EntryID || v.ExitID != *in.ExitID {
+		if v.ID != 0 && s.proxyUsesRoute(v.ID) {
+			writeErr(w, 409, "Маршрут используется прокси. Сначала удалите связанные доступы")
+			return
+		}
 		v.Secret = rand.Text()
 	}
 	v.AutoName = &auto
@@ -88,9 +94,15 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteVPNRoute(w http.ResponseWriter, r *http.Request) {
+	proxyWrite.Lock()
+	defer proxyWrite.Unlock()
 	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id == 0 {
 		writeErr(w, 400, "Проверьте маршрут")
+		return
+	}
+	if s.proxyUsesRoute(uint(id)) {
+		writeErr(w, 409, "Маршрут используется прокси")
 		return
 	}
 	if err := s.db.Delete(&models.VPNRoute{}, id).Error; err != nil {
@@ -133,4 +145,9 @@ func (s *Server) resetRouteNames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) proxyUsesRoute(id uint) bool {
+	var n int64
+	return s.db.Model(&models.AppProxy{}).Where("route_id=?", id).Count(&n).Error != nil || n != 0
 }

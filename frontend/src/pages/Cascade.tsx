@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { RouteEditor, type VPNRoute } from '@/components/RouteEditor'
 import { apiFetch } from '@/api/client'
 import { getUsers } from '@/api/users'
@@ -141,7 +142,10 @@ export function Cascade() {
     setEdit({ id: 0, name: '', autoName: true, entryId: free?.entryId ?? entries[0].id, exitId: free?.exitId ?? 0, excluded: [] })
   }
   return <div className="@container max-w-[1160px] px-4 py-7 md:px-10 md:py-10">
-    <h1 className="text-[22px] font-semibold tracking-tight">Маршруты трафика</h1>
+    <div className="flex items-center justify-between flex-wrap gap-2">
+      <h1 className="text-[22px] font-semibold tracking-tight">Маршруты трафика</h1>
+      <RefreshStatus sources={['servers', 'vpn-routes', 'users']} />
+    </div>
     <nav aria-label="Тип подключения" className="mt-5 flex gap-6 border-b border-white/10">
       {['Подписки', 'Одиночные ссылки'].map((name, i) => (
         <button key={name} aria-pressed={single === (i === 1)}

@@ -110,6 +110,7 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	}
 	if a.proxies != nil {
 		req.SupportsProxies = true
+		req.SharedProxies = true
 		if a.results == nil {
 			a.results = make(chan ProxyCheck, 4)
 		}

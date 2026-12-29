@@ -2,7 +2,11 @@ package appproxy
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"io"
 	"net"
 	"net/netip"
@@ -31,8 +35,8 @@ func TestAuthenticationAndRestrictedTargets(t *testing.T) {
 			a, b := net.Pipe()
 			defer a.Close()
 			a.SetDeadline(time.Now().Add(2 * time.Second))
-			task := task{ctx: context.Background(), cfg: models.AppProxy{Kind: tc.kind, Login: "u", Secret: "p"}}
-			go func() { defer b.Close(); task.serve(b) }()
+			account := task{ctx: context.Background(), cfg: models.AppProxy{Kind: tc.kind, Login: "u", Secret: "p"}}
+			go func() { defer b.Close(); serveAccounts(b, []*task{&account}) }()
 			for i, request := range tc.requests {
 				if _, err := io.WriteString(a, request); err != nil {
 					t.Fatal(err)
@@ -67,10 +71,77 @@ func TestBudget(t *testing.T) {
 	}
 }
 func TestTelegramConfig(t *testing.T) {
-	task := task{ctx: context.Background(), cfg: models.AppProxy{Secret: mtglib.GenerateSecret("example.org").Hex()}}
+	task := task{ctx: context.Background(), cfg: models.AppProxy{Kind: "mtproto", Secret: mtglib.GenerateSecret("example.org").Hex()}}
 	proxy, err := task.telegram()
 	if err != nil {
 		t.Fatal(err)
 	}
 	proxy.Shutdown()
+}
+
+type testPeer struct{ net.Conn }
+
+func (testPeer) RemoteAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 443} }
+
+func TestSharedTelegram(t *testing.T) {
+	var accounts []*task
+	for range 2 {
+		a := &task{ctx: t.Context(), cfg: models.AppProxy{Kind: "mtproto", Secret: mtglib.GenerateSecret("example.org").Hex()}}
+		p, err := a.telegram()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Shutdown()
+		a.telegramProxy = p
+		accounts = append(accounts, a)
+	}
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	client.SetDeadline(time.Now().Add(3 * time.Second))
+	go tls.Client(client, &tls.Config{ServerName: "example.org"}).Handshake()
+	header := make([]byte, 5)
+	if _, err := io.ReadFull(server, header); err != nil {
+		t.Fatal(err)
+	}
+	data := append(header, make([]byte, int(binary.BigEndian.Uint16(header[3:])))...)
+	if _, err := io.ReadFull(server, data[5:]); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	secret, _ := mtglib.ParseSecret(accounts[1].cfg.Secret)
+	clear(data[11:43])
+	mac := hmac.New(sha256.New, secret.Key[:])
+	mac.Write(data)
+	copy(data[11:43], mac.Sum(nil))
+	binary.LittleEndian.PutUint32(data[39:43], binary.LittleEndian.Uint32(data[39:43])^uint32(time.Now().Add(19*time.Second).Unix()))
+	if telegramAccount(data, accounts) != accounts[1] {
+		t.Fatal("wrong account")
+	}
+	for _, want := range []bool{true, false} {
+		a, b := net.Pipe()
+		a.SetDeadline(time.Now().Add(3 * time.Second))
+		go func() { defer b.Close(); serveAccounts(testPeer{b}, accounts) }()
+		if _, err := a.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		var response [6]byte
+		_, err := io.ReadFull(a, response[:])
+		a.Close()
+		if ok := err == nil && response[0] == 22 && response[5] == 2; ok != want {
+			t.Fatalf("expected welcome %t got %x %v", want, response, err)
+		}
+	}
+}
+
+func TestUnavailableRoute(t *testing.T) {
+	a := task{cfg: models.AppProxy{RouteID: 4, ExitID: 5}, route: func(id, exit uint) string {
+		if id != 4 || exit != 5 {
+			t.Fatal("wrong path")
+		}
+		return ""
+	}}
+	if _, err := a.connect(t.Context(), "tcp", "127.0.0.1:1"); err != net.ErrClosed {
+		t.Fatal("unexpected fallback", err)
+	}
 }

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/9seconds/mtg/v2/mtglib"
+
 	"hysteria2-web/internal/models"
 	"hysteria2-web/internal/portcheck"
 )
@@ -25,6 +27,8 @@ type Report struct {
 	Alternative int    `json:"alternative,omitempty"`
 }
 type Manager struct {
+	route       func(uint, uint) string
+	endpoints   map[int]*endpoint
 	firewallOff bool
 	ctx         context.Context
 	mu          sync.Mutex
@@ -33,18 +37,24 @@ type Manager struct {
 	cert        func() (*tls.Certificate, error)
 }
 type task struct {
-	firewall    string
-	cfg         models.AppProxy
-	ctx         context.Context
-	cancel      context.CancelFunc
-	used        atomic.Int64
-	listener    net.Listener
-	state       string
-	alternative int
+	firewall      string
+	cfg           models.AppProxy
+	ctx           context.Context
+	cancel        context.CancelFunc
+	used          atomic.Int64
+	endpoint      *endpoint
+	route         func(uint, uint) string
+	telegramMu    sync.RWMutex
+	telegramProxy *mtglib.Proxy
+	state         string
+	alternative   int
 }
 
-func New(ctx context.Context, cert func() (*tls.Certificate, error)) *Manager {
-	m := &Manager{ctx: ctx, tasks: make(map[uint]*task), cert: cert}
+func New(ctx context.Context, cert func() (*tls.Certificate, error), routes ...func(uint, uint) string) *Manager {
+	m := &Manager{endpoints: map[int]*endpoint{}, ctx: ctx, tasks: make(map[uint]*task), cert: cert}
+	if len(routes) > 0 {
+		m.route = routes[0]
+	}
 	go func() {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
@@ -80,8 +90,21 @@ func (t *task) reason(now time.Time) string {
 
 func (t *task) stop(reason string) {
 	t.cancel()
-	if t.listener != nil {
-		_ = t.listener.Close()
+	if t.endpoint != nil {
+		e := t.endpoint
+		delete(e.members, t)
+		if len(e.members) == 0 {
+			e.Close()
+			delete(e.owner.endpoints, t.cfg.Port)
+		}
+		t.endpoint = nil
+	}
+	if t.telegramProxy != nil {
+		go func() {
+			t.telegramMu.Lock()
+			defer t.telegramMu.Unlock()
+			t.telegramProxy.Shutdown()
+		}()
 	}
 	t.state = reason
 }
@@ -97,7 +120,11 @@ func (m *Manager) Reports() []Report {
 		} else if state == "" {
 			state = "pending"
 		}
-		out = append(out, Report{Firewall: state, ID: id, Port: t.cfg.Port, Used: t.used.Load(), State: t.state, Alternative: t.alternative})
+		status := t.state
+		if status == "running" && t.cfg.ExitID != 0 && (t.route == nil || t.route(t.cfg.RouteID, t.cfg.ExitID) == "") {
+			status = "route"
+		}
+		out = append(out, Report{Firewall: state, ID: id, Port: t.cfg.Port, Used: t.used.Load(), State: status, Alternative: t.alternative})
 	}
 	return out
 }
@@ -120,7 +147,7 @@ func (m *Manager) Apply(list []models.AppProxy) {
 			t.cfg.AutoFirewall = p.AutoFirewall
 			t.firewall = ""
 		}
-		if !ok || (t.state == "running" && t.ctx.Err() != nil) || !p.Enabled || p.Port != t.cfg.Port || p.Secret != t.cfg.Secret || p.Kind != t.cfg.Kind || t.state == "offline" || t.state == "busy" || t.state == "error" {
+		if !ok || (t.state == "running" && t.ctx.Err() != nil) || !p.Enabled || p.Port != t.cfg.Port || p.Secret != t.cfg.Secret || p.Kind != t.cfg.Kind || p.RouteID != t.cfg.RouteID || p.ExitID != t.cfg.ExitID || t.state == "offline" || t.state == "busy" || t.state == "error" {
 			t.stop("disabled")
 			delete(m.tasks, id)
 			if ok {
@@ -134,7 +161,7 @@ func (m *Manager) Apply(list []models.AppProxy) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(m.ctx)
-		t := &task{cfg: p, ctx: ctx, cancel: cancel}
+		t := &task{route: m.route, cfg: p, ctx: ctx, cancel: cancel}
 		t.used.Store(p.Used)
 		m.tasks[id] = t
 		if reason := t.reason(time.Now()); reason != "" {
@@ -145,7 +172,7 @@ func (m *Manager) Apply(list []models.AppProxy) {
 			t.stop("linux")
 			continue
 		}
-		if err := t.start(m.cert); err != nil {
+		if err := m.start(t); err != nil {
 			if errors.Is(err, errPort) {
 				t.alternative, _ = portcheck.Suggest("tcp", "", p.Port)
 				t.stop("busy")
@@ -158,81 +185,94 @@ func (m *Manager) Apply(list []models.AppProxy) {
 
 var errPort = errors.New("port unavailable")
 
-func (t *task) start(cert func() (*tls.Certificate, error)) error {
+// Membership is protected by Manager.mu. A listener survives individual revocations.
+type endpoint struct {
+	net.Listener
+	owner   *Manager
+	kind    string
+	members map[*task]bool
+}
+
+func (m *Manager) start(t *task) error {
 	p := t.cfg
 	if p.Port < 1024 || p.Port > 65535 || p.Secret == "" {
 		return errors.New("invalid proxy")
 	}
-	var handle func(net.Conn)
-	var cleanup func()
 	switch p.Kind {
 	case "mtproto":
 		proxy, err := t.telegram()
 		if err != nil {
 			return err
 		}
-		handle = func(c net.Conn) { serveTelegram(proxy, c) }
-		cleanup = proxy.Shutdown
-	case "socks5", "http", "https":
+		t.telegramProxy = proxy
+	case "http", "https", "socks5":
 		if p.Login == "" {
 			return errors.New("missing login")
 		}
 		if p.Kind == "https" {
-			if cert == nil {
+			if m.cert == nil {
 				return errors.New("missing certificate")
 			}
-			if _, err := cert(); err != nil {
+			if _, err := m.cert(); err != nil {
 				return err
 			}
 		}
-		handle = t.serve
 	default:
 		return errors.New("invalid protocol")
 	}
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(p.Port))
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
+	e := m.endpoints[p.Port]
+	if e == nil {
+		ln, err := net.Listen("tcp", ":"+strconv.Itoa(p.Port))
+		if err != nil {
+			return errPort
 		}
+		if p.Kind == "https" {
+			ln = tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return m.cert() }})
+		}
+		e = &endpoint{Listener: ln, owner: m, kind: p.Kind, members: map[*task]bool{}}
+		m.endpoints[p.Port] = e
+		go e.run()
+	}
+	if e.kind != p.Kind {
 		return errPort
 	}
-	if p.Kind == "https" {
-		ln = tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return cert() }})
-	}
-	t.listener = ln
+	e.members[t] = true
+	t.endpoint = e
 	t.state = "running"
-	go func() {
-		var wg sync.WaitGroup
-		defer func() {
-			wg.Wait()
-			if cleanup != nil {
-				cleanup()
-			}
-		}()
-		slots := make(chan struct{}, 128)
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				t.cancel()
-				return
-			}
-			select {
-			case slots <- struct{}{}:
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					defer func() { <-slots }()
-					defer c.Close()
-					stop := context.AfterFunc(t.ctx, func() { c.Close() })
-					defer stop()
-					handle(c)
-				}()
-			default:
-				c.Close()
-			}
-		}
-	}()
 	return nil
+}
+
+func (e *endpoint) run() {
+	slots := make(chan struct{}, 128)
+	for {
+		c, err := e.Accept()
+		if err != nil {
+			e.owner.mu.Lock()
+			for t := range e.members {
+				t.stop("error")
+			}
+			e.owner.mu.Unlock()
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots }()
+				defer c.Close()
+				e.owner.mu.Lock()
+				accounts := make([]*task, 0, len(e.members))
+				for t := range e.members {
+					accounts = append(accounts, t)
+				}
+				e.owner.mu.Unlock()
+				if len(accounts) > 0 {
+					serveAccounts(c, accounts)
+				}
+			}()
+		default:
+			c.Close()
+		}
+	}
 }
 
 // Count traffic on authenticated upstream connections only. Reserve bytes

@@ -66,6 +66,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 
 		r.Get("/api/proxies", s.listProxies)
 		r.Post("/api/proxies", s.createProxy)
+		r.Post("/api/proxies/refresh", s.refreshProxies)
 		r.Get("/api/proxies/{id}/access", s.proxyAccess)
 		r.Patch("/api/proxies/{id}", s.changeProxy)
 		r.Delete("/api/proxies/{id}", s.changeProxy)

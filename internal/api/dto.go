@@ -14,6 +14,7 @@ const GiB = 1 << 30
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
 	ConnectionStatus string  `json:"connectionStatus"`
+	SharedProxies    bool    `json:"sharedProxies"`
 	SupportsProxies  bool    `json:"supportsProxies"`
 	SupportsRoutes   bool    `json:"supportsRoutes"`
 	SupportsProfiles bool    `json:"supportsProfiles"`
@@ -58,6 +59,7 @@ func toServerDTO(s models.Server) serverDTO {
 	}
 	return serverDTO{
 		ConnectionStatus: connectionStatus(s, time.Now()),
+		SharedProxies:    s.Name == "main" || s.SharedProxies,
 		SupportsProxies:  s.Name == "main" || s.SupportsProxies,
 		SupportsRoutes:   s.CanRoute(),
 		SupportsProfiles: (s.Role == models.RoleMainNode1 || s.SupportsProfiles) && models.SupportsACL(s.Hy2Version),

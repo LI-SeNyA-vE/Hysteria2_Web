@@ -110,6 +110,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	updates := map[string]any{
 		"last_seen_at":      &now,
 		"hy2_running":       req.Running,
+		"shared_proxies":    req.SharedProxies && req.KeyHash != "",
 		"supports_proxies":  req.SupportsProxies && req.KeyHash != "",
 		"supports_routes":   req.SupportsRoutes,
 		"supports_profiles": req.SupportsProfiles,
@@ -155,7 +156,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	desired.PortCheck = r.portProbe(req)
 	if req.SupportsProxies && req.KeyHash != "" && s.Name != "main" {
 		r.saveReports(s.ID, req.ProxyReports)
-		desired.Proxies = r.proxyList(s.ID)
+		desired.Proxies = r.proxyList(s.ID, req.SharedProxies)
 		r.proxyChecks(s, req, &desired)
 	}
 	return desired, nil
@@ -227,7 +228,10 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 			}
 		}
 		// Не запускаем hysteria без юзеров — он отказывается стартовать с пустым userpass
+		hasVPN := len(users) > 0
 		if srvRecord.CanRoute() {
+			var proxyRoutes []uint
+			r.db.Model(&models.AppProxy{}).Where("server_id = ? AND enabled = ? AND exit_id > 0", srvRecord.ID, true).Pluck("route_id", &proxyRoutes)
 			var all []models.VPNRoute
 			if err := r.db.Where("entry_id = ?", srvRecord.ID).Order("id").Find(&all).Error; err != nil {
 				log.Printf("routes: %v", err)
@@ -251,11 +255,14 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 					}
 				}
 				if len(route.Users) > 0 {
+					hasVPN = true
+				}
+				if len(route.Users) > 0 || slices.Contains(proxyRoutes, v.ID) {
 					routes = append(routes, route)
 				}
 			}
 		}
-		if len(users) == 0 && len(routes) == 0 {
+		if !hasVPN {
 			runNode = false
 		}
 

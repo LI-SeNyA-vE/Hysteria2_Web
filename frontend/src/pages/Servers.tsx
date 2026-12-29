@@ -1,3 +1,4 @@
+import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal, LayoutList } from 'lucide-react'
@@ -228,6 +229,7 @@ function ServerDetailDialog({
       description={`${ROLE_RU[server.role]} · ${server.publicIp}`}
       className="max-w-[920px] max-h-[90dvh] overflow-y-auto md:h-[min(760px,90dvh)]"
     >
+      <div className="mb-3 flex justify-end"><RefreshStatus sources={['servers', 'hysteria-status', 'server-acme', 'certificate-dns']} /></div>
       <div className={cn('grid gap-5', server.role !== 'main' && 'md:grid-cols-[174px_minmax(0,1fr)] md:gap-7')}>
         {server.role !== 'main' && (
           <nav aria-label="Разделы сервера" className="flex min-w-0 gap-1 overflow-x-auto border-b border-white/10 pb-2 md:sticky md:top-2 md:flex-col md:self-start md:overflow-visible md:border-b-0 md:border-r md:pb-0 md:pr-3">
@@ -551,6 +553,7 @@ function ServerLogsDialog({ server, onClose }: { server: ServerType | null; onCl
       description="обновляется каждые 5 сек"
       className="max-w-4xl"
     >
+      <div className="mb-3 flex justify-end"><RefreshStatus sources={['server-logs', 'panel-logs-main']} /></div>
       {/* Табы */}
       {isMain && (
         <div className="flex gap-2" style={{ marginBottom: 12 }}>

@@ -41,7 +41,8 @@ func checkTCP(ctx context.Context, ip netip.Addr, p int) bool {
 }
 
 func (r *Registry) recordCheck(server uint, c ProxyCheck) {
-	r.db.Model(&models.AppProxy{}).Where("server_id=? AND id=? AND port=? AND enabled=? AND state=?", server, c.ID, c.Port, true, "running").Updates(map[string]any{"checked": time.Now(), "reachable": c.OK})
+	source := r.db.Model(&models.AppProxy{}).Select("port").Where("server_id=? AND id=? AND port=?", server, c.ID, c.Port)
+	r.db.Model(&models.AppProxy{}).Where("server_id=? AND port IN (?) AND enabled=? AND state=?", server, source, true, "running").Updates(map[string]any{"checked": time.Now(), "reachable": c.OK})
 }
 
 func (r *Registry) proxyChecks(node models.Server, req HeartbeatRequest, desired *DesiredNodeConfig) {
@@ -65,7 +66,13 @@ func (r *Registry) proxyChecks(node models.Server, req HeartbeatRequest, desired
 	}
 	// At most four checks per direction per heartbeat. No proxy credentials travel with checks.
 	budget := 4
+	seen := map[[2]uint]bool{}
 	for _, p := range targets {
+		key := [2]uint{p.ServerID, uint(p.Port)}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		c := ProxyCheck{ID: p.ID, Port: p.Port}
 		if p.ServerID == main.ID {
 			if len(desired.MainChecks) < 4 {
