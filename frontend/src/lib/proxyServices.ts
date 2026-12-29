@@ -1,16 +1,33 @@
-import type { Protocol, ProxyServices } from '@/api/proxies'
+import type { Protocol, ProxyServices, WebIssue, WebTarget } from '@/api/proxies'
 import type { Server } from '@/types'
+import { regionalSupport } from './serviceRegions.ts'
 
-// Zero means the service check failed. Missing measurements stay unknown.
-export type Reading = number | 'partial' | undefined
+export const webIssueLabels: Record<WebIssue, string> = {
+  denied: 'Отказ в доступе',
+  region: 'Недоступно в регионе',
+  challenge: 'Сайт просит проверку',
+  redirect: 'Перенаправление',
+  rate_limit: 'Лимит запросов',
+  unexpected: 'Неожиданный ответ',
+}
+
+// A site can respond with a refusal. Only a bare zero means no response.
+export type Reading = number | 'partial' | WebIssue | undefined
 type Row = [name: string, value: Reading]
 
 function measured(ms?: number) {
   return ms !== undefined && Number.isInteger(ms) && ms >= 0 && ms <= 10000 ? ms : undefined
 }
 
-function russianSites(lenta?: number, rambler?: number): Reading {
+function siteReading(data: ProxyServices, key: WebTarget) {
+  const issue = data.webIssues?.[key]
+  if (issue && Object.hasOwn(webIssueLabels, issue)) return issue
+  return measured(data[key])
+}
+
+function russianSites(lenta: Reading, rambler: Reading): Reading {
   if (lenta === undefined || rambler === undefined) return
+  if (typeof lenta !== 'number' || typeof rambler !== 'number') return lenta === rambler ? lenta : 'partial'
   if ((lenta === 0) !== (rambler === 0)) return 'partial'
   return Math.round((lenta + rambler) / 2)
 }
@@ -32,23 +49,28 @@ export function serviceReadings(kind: Protocol | 'vpn', data?: ProxyServices, no
   const age = now - Date.parse(data.checkedAt)
   if (!Number.isFinite(age) || age < -15000 || age > 180000) return
 
+  const telegramOnly = kind === 'mtproto'
   const telegram = telegramReading(data)
   const russian: Row[] = []
   const summary: Row[] = [['Telegram', telegram.value]]
-  if (kind !== 'mtproto') {
-    const lenta = measured(data.lenta)
-    const rambler = measured(data.rambler)
+  const region = telegramOnly ? undefined : regionalSupport(data.exitCountry)
+  if (!telegramOnly) {
+    const lenta = siteReading(data, 'lenta')
+    const rambler = siteReading(data, 'rambler')
     const sites: Row[] = [
-      ['YouTube', measured(data.youtube)],
-      ['ChatGPT', measured(data.chatgpt)],
-      ['Gemini', measured(data.gemini)],
-      ['GitHub', measured(data.github)],
+      ['YouTube', siteReading(data, 'youtube')],
+      ['ChatGPT', siteReading(data, 'chatgpt')],
+      ['Gemini', siteReading(data, 'gemini')],
+      ['GitHub', siteReading(data, 'github')],
     ]
     summary.unshift(['RU', russianSites(lenta, rambler)])
     summary.push(...sites)
     russian.push(['lenta.ru', lenta], ['www.rambler.ru', rambler])
   }
-  return { checkedAt: data.checkedAt, summary, russian, telegramComplete: telegram.complete, telegramOnly: kind === 'mtproto' }
+  const restricted = Boolean(region && (!region.chatgpt || !region.gemini || !region.youtubePremium))
+    || [...summary, ...russian].some(([, value]) =>
+      value === 'region' || value === 'denied' || value === 'challenge' || value === 'rate_limit')
+  return { checkedAt: data.checkedAt, summary, russian, telegramComplete: telegram.complete, telegramOnly, region, restricted }
 }
 
 export type ServiceReadings = ReturnType<typeof serviceReadings>
@@ -72,9 +94,8 @@ export function routeReadings(
   }
   const checks = serviceReadings('vpn', check?.services, now)
   if (!checks) return
-  // One response proves the path worked, even if a grouped check was incomplete.
-  const answered = [...checks.summary, ...checks.russian].some(([, value]) =>
-    value === 'partial' || (typeof value === 'number' && value > 0))
+  // An HTTP refusal still proves the path worked. Country support alone cannot.
+  const answered = [...checks.summary, ...checks.russian].some(([, value]) => value !== undefined && value !== 0)
   return { checks, state: answered ? 'working' : serviceAvailability(checks) === 'none' ? 'unanswered' : 'unknown' }
 }
 
@@ -82,5 +103,5 @@ export function routeReadings(
 export function serviceAvailability(checks: ServiceReadings) {
   if (!checks?.telegramComplete || checks.summary.some(([, value]) => value === undefined)) return
   if (checks.summary.every(([, value]) => value === 0)) return 'none'
-  return checks.summary.some(([, value]) => value === 0 || value === 'partial') ? 'partial' : 'all'
+  return checks.summary.some(([, value]) => typeof value !== 'number' || value === 0) ? 'partial' : 'all'
 }

@@ -1,6 +1,6 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
-import { ServiceChecks } from '@/components/ServiceChecks'
-import { routeReadings, serviceAvailability } from '@/lib/proxyServices'
+import { ServiceChecks, ServiceSummary } from '@/components/ServiceChecks'
+import { routeReadings } from '@/lib/proxyServices'
 import { RouteEditor, type VPNRoute } from '@/components/RouteEditor'
 import { apiFetch } from '@/api/client'
 import { getUsers } from '@/api/users'
@@ -61,7 +61,7 @@ function RouteChecks({ name, entry, exit, routeId, current }: {
       <span className="sr-only">Проверка маршрута {name}. </span>
       <Badge variant={variant} className={variant === 'muted' ? 'text-sub!' : undefined}>{label}</Badge>
       <span className="inline-flex items-center gap-1">
-        {serviceAvailability(checks) === 'partial' ? <span className="text-warning">Частичный доступ</span> : checks ? 'Сервисы' : 'Подробнее'}
+        {checks ? <ServiceSummary checks={checks} route/> : 'Подробнее'}
         <ChevronDown size={14} className="group-open:rotate-180" aria-hidden="true"/>
       </span>
     </summary>

@@ -11,8 +11,12 @@ export interface ProxyPort {
 export const getProxyPorts = () => apiFetch<ProxyPort[]>('/proxy-ports')
 export const saveProxyPort = ({serverId, ...settings}: ProxyPort & {previousPort: number, groupSize: number}) =>
   apiFetch<void>(`/servers/${serverId}/proxy-ports`, { method: 'PUT', body: JSON.stringify(settings) })
+export type WebTarget = 'youtube' | 'chatgpt' | 'gemini' | 'github' | 'lenta' | 'rambler'
+export type WebIssue = 'denied' | 'region' | 'challenge' | 'redirect' | 'rate_limit' | 'unexpected'
 export interface ProxyServices {
   checkedAt: string
+  exitCountry?: string
+  webIssues?: Partial<Record<WebTarget, WebIssue>>
   telegram: number
   telegramDCs?: number[]
   lenta?: number

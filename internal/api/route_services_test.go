@@ -113,6 +113,9 @@ func TestVPNRouteServiceReports(t *testing.T) {
 	}
 
 	link, vpn := report(0, 0, 21), report(path.ID, west.ID, 82)
+	link.Services.ExitCountry, link.Services.Gemini = "RU", 0
+	link.Services.WebIssues = &appproxy.WebIssues{Gemini: "region", Rambler: "denied"}
+	vpn.Services.ExitCountry = "NL"
 	beat(other, vpn)
 	expect()
 	tunnel := appproxy.RouteReport{RouteID: path.ID, ExitID: west.ID, TunnelState: hyconfig.TunnelConnecting}
@@ -128,6 +131,9 @@ func TestVPNRouteServiceReports(t *testing.T) {
 	update(&west, "hy2_running", true)
 	beat(entry, vpn, link)
 	expect(link, vpn)
+	legacy := report(path.ID, west.ID, 82) // Full measurements before country and issue reporting.
+	beat(entry, legacy)
+	expect(legacy)
 	beat(entry) // An older agent sends no reports.
 	expect()
 	for _, corrupt := range []func(*appproxy.ServiceResults){

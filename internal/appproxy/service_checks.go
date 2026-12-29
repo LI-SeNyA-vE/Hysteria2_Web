@@ -24,8 +24,47 @@ type ServiceResults struct {
 }
 
 type WebResults struct {
-	YouTube int `json:"youtube"`
+	YouTube     int        `json:"youtube"`
+	ExitCountry string     `json:"exitCountry,omitempty"`
+	WebIssues   *WebIssues `json:"webIssues,omitempty"`
 	*SiteResults
+}
+
+// Only fixed codes are exchanged, never page contents or redirect URLs.
+type WebIssues struct {
+	YouTube string `json:"youtube,omitempty"`
+	Lenta   string `json:"lenta,omitempty"`
+	Rambler string `json:"rambler,omitempty"`
+	ChatGPT string `json:"chatgpt,omitempty"`
+	Gemini  string `json:"gemini,omitempty"`
+	GitHub  string `json:"github,omitempty"`
+}
+
+func (w WebResults) sanitized() *WebResults {
+	if !validCountry(w.ExitCountry) {
+		w.ExitCountry = ""
+	}
+	if issues := w.WebIssues; issues != nil {
+		filter := func(ms int, issue string) string {
+			if ms == 0 && validWebIssue(issue) {
+				return issue
+			}
+			return ""
+		}
+		clean := WebIssues{YouTube: filter(w.YouTube, issues.YouTube)}
+		if w.SiteResults != nil {
+			clean.Lenta = filter(w.Lenta, issues.Lenta)
+			clean.Rambler = filter(w.Rambler, issues.Rambler)
+			clean.ChatGPT = filter(w.ChatGPT, issues.ChatGPT)
+			clean.Gemini = filter(w.Gemini, issues.Gemini)
+			clean.GitHub = filter(w.GitHub, issues.GitHub)
+		}
+		w.WebIssues = nil
+		if clean != (WebIssues{}) {
+			w.WebIssues = &clean
+		}
+	}
+	return &w
 }
 
 // Keep this group optional so reports from older agents do not appear
@@ -71,6 +110,7 @@ func (s ServiceResults) ForProxy(kind string, now time.Time) *ServiceResults {
 			!valid(sites.ChatGPT) || !valid(sites.Gemini) || !valid(sites.GitHub)) {
 			return nil
 		}
+		s.WebResults = w.sanitized()
 	}
 	return s.forKind(kind)
 }
@@ -183,6 +223,8 @@ func (m *Manager) scheduleChecks(round int64, now time.Time, measure func(contex
 type serviceAvailability struct {
 	telegram [telegramDCCount]bool
 	web      [6]bool
+	country  string
+	issues   WebIssues
 }
 
 func (s ServiceResults) availability() serviceAvailability {
@@ -194,6 +236,10 @@ func (s ServiceResults) availability() serviceAvailability {
 		}
 	}
 	if s.WebResults != nil {
+		a.country = s.ExitCountry
+		if s.WebIssues != nil {
+			a.issues = *s.WebIssues
+		}
 		a.web[0] = s.YouTube > 0
 		if s.SiteResults != nil {
 			a.web[1], a.web[2] = s.Lenta > 0, s.Rambler > 0
@@ -219,10 +265,20 @@ func (s ServiceResults) logPath(path probePath) {
 	}
 	web := ""
 	if s.WebResults != nil {
-		web = " youtube=" + value(s.YouTube)
+		result := func(ms int, issue string) string {
+			if ms == 0 && issue != "" && validWebIssue(issue) {
+				return issue
+			}
+			return value(ms)
+		}
+		issues := s.availability().issues
+		web = " youtube=" + result(s.YouTube, issues.YouTube)
 		if s.SiteResults != nil {
-			web += " lenta=" + value(s.Lenta) + " rambler=" + value(s.Rambler) + " chatgpt=" + value(s.ChatGPT) +
-				" gemini=" + value(s.Gemini) + " github=" + value(s.GitHub)
+			web += " lenta=" + result(s.Lenta, issues.Lenta) + " rambler=" + result(s.Rambler, issues.Rambler) +
+				" chatgpt=" + result(s.ChatGPT, issues.ChatGPT) + " gemini=" + result(s.Gemini, issues.Gemini) + " github=" + result(s.GitHub, issues.GitHub)
+		}
+		if validCountry(s.ExitCountry) {
+			web += " country=" + s.ExitCountry
 		}
 	}
 	log.Printf("proxy: route=%d exit=%d telegram%s%s", path.route, path.exit, telegram, web)
@@ -243,17 +299,22 @@ func measurePath(parent context.Context, path probePath, web bool) ServiceResult
 	for i := range results.TelegramDCs {
 		wg.Go(func() { results.TelegramDCs[i] = probeTelegram(ctx, i+1, dial) })
 	}
+	var issues WebIssues
 	if web {
 		w := &WebResults{SiteResults: &SiteResults{}}
 		results.WebResults = w
-		wg.Go(func() { w.Lenta = probeWeb(ctx, dial, "lenta") })
-		wg.Go(func() { w.Rambler = probeWeb(ctx, dial, "rambler") })
-		wg.Go(func() { w.YouTube = probeWeb(ctx, dial, "youtube") })
-		wg.Go(func() { w.ChatGPT = probeWeb(ctx, dial, "chatgpt") })
-		wg.Go(func() { w.Gemini = probeWeb(ctx, dial, "gemini") })
-		wg.Go(func() { w.GitHub = probeWeb(ctx, dial, "github") })
+		wg.Go(func() { w.ExitCountry = probeCountry(ctx, dial) })
+		wg.Go(func() { w.Lenta, issues.Lenta = probeWeb(ctx, dial, "lenta") })
+		wg.Go(func() { w.Rambler, issues.Rambler = probeWeb(ctx, dial, "rambler") })
+		wg.Go(func() { w.YouTube, issues.YouTube = probeWeb(ctx, dial, "youtube") })
+		wg.Go(func() { w.ChatGPT, issues.ChatGPT = probeWeb(ctx, dial, "chatgpt") })
+		wg.Go(func() { w.Gemini, issues.Gemini = probeWeb(ctx, dial, "gemini") })
+		wg.Go(func() { w.GitHub, issues.GitHub = probeWeb(ctx, dial, "github") })
 	}
 	wg.Wait()
+	if issues != (WebIssues{}) {
+		results.WebIssues = &issues
+	}
 	results.Telegram = results.TelegramDCs[1]
 	results.CheckedAt = time.Now().UTC()
 	return results

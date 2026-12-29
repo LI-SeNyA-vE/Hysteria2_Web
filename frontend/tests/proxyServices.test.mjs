@@ -96,6 +96,43 @@ test('a summary distinguishes partial coverage, missing data and complete failur
   assert.equal(status({ lenta: 0, rambler: 0, youtube: 0, chatgpt: 0, gemini: 0, github: 0, telegramDCs: [0, 0, 0, 0, 0] }), 'none')
 })
 
+const fast = { ...sample, youtube: 17, gemini: 26, telegramDCs: [29, 60, 33, 100, 8] }
+
+test('fast network responses do not override exit-country restrictions', () => {
+  for (const kind of ['vpn', 'socks5', 'http', 'https']) {
+    const ru = serviceReadings(kind, { ...fast, exitCountry: 'RU' }, now)
+    assert.equal(serviceAvailability(ru), 'all') // Network response only.
+    assert.equal(ru.restricted, true)
+    assert.deepEqual(ru.region, { country: 'RU', chatgpt: false, gemini: false, youtubePremium: false })
+    assert.deepEqual(ru.summary.slice(2, 5), [['YouTube', 17], ['ChatGPT', 94], ['Gemini', 26]])
+    assert.equal(serviceReadings(kind, { ...fast, exitCountry: 'NL' }, now).restricted, false)
+    assert.equal(serviceReadings(kind, { ...fast, exitCountry: 'AM' }, now).restricted, true)
+    for (const exitCountry of [undefined, 'XX']) {
+      const unknown = serviceReadings(kind, { ...fast, exitCountry }, now)
+      assert.equal(unknown.region, undefined)
+      assert.equal(unknown.restricted, false)
+    }
+  }
+})
+
+test('a site refusal takes priority, and unrelated web issues never become regional errors', () => {
+  for (const issue of ['region', 'denied', 'challenge', 'rate_limit', 'redirect', 'unexpected']) {
+    const data = { ...fast, exitCountry: 'NL', chatgpt: 0, webIssues: { chatgpt: issue } }
+    const checks = serviceReadings('vpn', data, now)
+    assert.deepEqual(checks.summary[3], ['ChatGPT', issue])
+    assert.equal(serviceAvailability(checks), 'partial')
+    assert.equal(checks.restricted, issue !== 'redirect' && issue !== 'unexpected')
+    const telegram = serviceReadings('mtproto', { ...data, exitCountry: 'RU' }, now)
+    assert.equal(telegram.region, undefined)
+    assert.equal(telegram.restricted, false)
+    assert.deepEqual(telegram.summary, [['Telegram', 33]])
+  }
+  const pair = serviceReadings('socks5', { ...fast, lenta: 0, rambler: 0, webIssues: { lenta: 'denied', rambler: 'redirect' } }, now)
+  assert.deepEqual(pair.russian, [['lenta.ru', 'denied'], ['www.rambler.ru', 'redirect']])
+  assert.deepEqual(pair.summary[0], ['RU', 'partial'])
+  assert.equal(pair.restricted, true)
+})
+
 const path = { entryId: 7, routeId: 8, exitId: 9 }
 const exit = { id: 9, exitReady: true, connectionStatus: 'online', hy2Running: true }
 const entry = {
@@ -138,6 +175,11 @@ test('a single fresh service response confirms the path, including partial and l
       ...entry, routeChecks: [{ routeId, exitId: 9, services: { ...silent, ...changes } }],
     }, exit, { ...path, routeId }, now)?.state
     assert.equal(state({}), 'unanswered')
+    assert.equal(state({ exitCountry: 'RU' }), 'unanswered')
+    assert.equal(state({ exitCountry: 'NL' }), 'unanswered')
+    for (const issue of ['region', 'denied', 'challenge', 'rate_limit', 'redirect', 'unexpected']) {
+      assert.equal(state({ webIssues: { gemini: issue } }), 'working')
+    }
     assert.equal(state({ github: 1 }), 'working')
     assert.equal(state({ lenta: 21 }), 'working')
     assert.equal(state({ rambler: 30, lenta: undefined }), 'working')

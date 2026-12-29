@@ -128,7 +128,7 @@ function ProxyCheckDialog({ proxy: p, node, offline, close }: {
       </>}
     </div>
     {p.state === 'running' && !offline && <div className="border-t border-white/[.08] pt-4">
-      <h3 className="text-sm font-medium mb-3">Доступность по маршруту</h3>
+      <h3 className="text-sm font-medium mb-3">Проверка маршрута</h3>
       <ServiceChecks checks={serviceReadings(p.kind, p.services)}/>
     </div>}
   </Dialog>

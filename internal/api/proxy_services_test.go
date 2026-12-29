@@ -70,7 +70,12 @@ func TestProxyServiceReports(t *testing.T) {
 	}
 	web, tg := report("socks5", 1080), report("mtproto", 8443)
 	web.Services.TelegramDCs = []int{89, 100, 92, 111, 121}
-	tg.Services.Telegram = 0 // DC2 timed out, but other DCs answered.
+	web.Services.ExitCountry, web.Services.Gemini, web.Services.ChatGPT = "RU", 0, 0
+	web.Services.WebIssues = &appproxy.WebIssues{Gemini: "region", ChatGPT: "denied"}
+	otherExit := report("http", 3128)
+	otherExit.Services.ExitCountry = "NL"
+	tg.Services.WebResults = web.Services.WebResults // Shared path, but MTProto exposes only Telegram.
+	tg.Services.Telegram = 0                         // DC2 timed out, but other DCs answered.
 	tg.Services.TelegramDCs = []int{1, 0, 45, 0, 10000}
 	timeouts := report("mtproto", 8443)
 	timeouts.Services.Telegram = 0
@@ -104,7 +109,7 @@ func TestProxyServiceReports(t *testing.T) {
 		bad.Services.TelegramDCs = dcs
 		invalid = append(invalid, bad)
 	}
-	beat("entry", append(invalid, web, tg, timeouts, legacy)...)
+	beat("entry", append(invalid, web, otherExit, tg, timeouts, legacy)...)
 	rows := list()
 	for i, r := range invalid {
 		if rows[r.ID] != nil {
@@ -114,6 +119,11 @@ func TestProxyServiceReports(t *testing.T) {
 	for id, want := range map[uint]map[string]any{
 		web.ID: {
 			"telegram": 100.0, "telegramDCs": []any{89.0, 100.0, 92.0, 111.0, 121.0},
+			"exitCountry": "RU", "webIssues": map[string]any{"gemini": "region", "chatgpt": "denied"},
+			"youtube": 46.0, "lenta": 35.0, "rambler": 0.0, "chatgpt": 0.0, "gemini": 0.0, "github": 20.0,
+		},
+		otherExit.ID: {
+			"telegram": 100.0, "exitCountry": "NL",
 			"youtube": 46.0, "lenta": 35.0, "rambler": 0.0, "chatgpt": 120.0, "gemini": 155.0, "github": 20.0,
 		},
 		tg.ID:       {"telegram": 0.0, "telegramDCs": []any{1.0, 0.0, 45.0, 0.0, 10000.0}},
