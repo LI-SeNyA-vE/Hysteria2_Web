@@ -51,8 +51,9 @@ function TelegramStatus({ proxy: p }: { proxy: ProxyInfo }) {
 }
 
 function ResponseTime({ value, compact }: { value: Reading, compact?: boolean }) {
-  if (value === undefined) return <span className="text-sub">Нет данных</span>
-  if (value === 'captcha') return <span className="text-warning">{compact ? 'CAPTCHA' : 'Требуется CAPTCHA'}</span>
+  if (value === undefined) return compact
+    ? <span><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></span>
+    : <span className="text-sub">Нет данных</span>
   if (value === 'partial') return <span className="text-warning">
     <span aria-hidden="true">1/2</span><span className="sr-only">Доступен один из двух сайтов</span>
   </span>
@@ -63,12 +64,14 @@ function ResponseTime({ value, compact }: { value: Reading, compact?: boolean })
 function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boolean }) {
   const checks = offline ? undefined : serviceReadings(p.kind, p.services)
   const telegramOnly = p.kind === 'mtproto'
-  return <details className="group mt-1.5 text-xs text-sub tabular-nums">
+  return <details className="group @container mt-2 min-w-36 text-xs text-sub tabular-nums">
     <summary className="flex items-center justify-between gap-1 min-h-7 rounded-md cursor-pointer list-none hover:text-text [&::-webkit-details-marker]:hidden">
       <span className="sr-only">Доступность сервисов через {p.name}. </span>
-      <span className="flex flex-wrap gap-x-3 gap-y-1">
+      <span className={checks && !telegramOnly ? 'grid grow grid-cols-2 @[13rem]:grid-cols-3 gap-x-2 gap-y-1.5' : ''}>
         {checks ? checks.summary.map(([name, value]) =>
-          <span key={name} className="whitespace-nowrap">{name} <ResponseTime value={value} compact/></span>
+          <span key={name} className={telegramOnly ? '' : 'flex flex-col @[23rem]:flex-row gap-x-1 whitespace-nowrap'}>
+            {name} <ResponseTime value={value} compact/>
+          </span>
         ) : (telegramOnly ? 'Только Telegram' : 'Сервисы') + ' · нет данных'}
       </span>
       <ChevronDown size={14} aria-hidden="true" className="shrink-0 group-open:rotate-180"/>
@@ -83,7 +86,10 @@ function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boole
         )}
       </dl>}
       <p>Время ответа по маршруту от входного сервера. Задержка до вашего устройства сюда не входит.</p>
-      {!telegramOnly && <p>RU — среднее время ответа двух сайтов. При отметке 1/2 только один прошёл проверку. Доступность YouTube не гарантирует воспроизведение видео.</p>}
+      {!telegramOnly && <>
+        <p>RU — среднее время ответа двух сайтов. При отметке 1/2 только один прошёл проверку.</p>
+        <p>Доступность веб-страниц не гарантирует вход в аккаунт, генерацию ответов или воспроизведение видео.</p>
+      </>}
       <p>{checks && <>Проверено в <time dateTime={checks.checkedAt}>{new Date(checks.checkedAt).toLocaleTimeString('ru')}</time>. </>}
         Автопроверка каждые 2 мин.</p>
     </div>

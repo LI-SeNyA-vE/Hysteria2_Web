@@ -14,9 +14,12 @@ export const saveProxyPort = ({serverId, ...settings}: ProxyPort & {previousPort
 export interface ProxyServices {
   checkedAt: string
   telegram: number
-  yandex?: number
-  mail?: number
+  lenta?: number
+  rambler?: number
   youtube?: number
+  chatgpt?: number
+  gemini?: number
+  github?: number
 }
 export interface ProxyInfo {
   id: number

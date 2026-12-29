@@ -63,7 +63,7 @@ func TestChecksShareOnlyAnActivePath(t *testing.T) {
 			t.Error("wrong SOCKS route or targets")
 		}
 		s.Telegram = 94
-		s.WebResults = &WebResults{Yandex: 19, Mail: 0, YouTube: 97}
+		s.WebResults = &WebResults{YouTube: 97, SiteResults: &SiteResults{Lenta: 19, Rambler: 0, ChatGPT: 46, Gemini: 89, GitHub: 25}}
 		return s
 	}
 	schedule := func(round int64, delay time.Duration, want int32) {
@@ -91,7 +91,9 @@ func TestChecksShareOnlyAnActivePath(t *testing.T) {
 		if r.ID == 1 && r.Services.Telegram != 14 || r.ID != 1 && r.Services.Telegram != 94 {
 			t.Fatal("wrong Telegram result")
 		}
-		if r.ID > 2 && (r.Services.WebResults == nil || r.Services.Mail != 0 || r.Services.YouTube != 97) {
+		if r.ID > 2 && (r.Services.WebResults == nil || r.Services.SiteResults == nil ||
+			r.Services.Rambler != 0 || r.Services.YouTube != 97 || r.Services.Lenta != 19 ||
+			r.Services.ChatGPT != 46 || r.Services.Gemini != 89 || r.Services.GitHub != 25) {
 			t.Fatal("web results missing")
 		}
 	}

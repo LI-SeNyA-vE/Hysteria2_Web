@@ -13,8 +13,8 @@ import (
 	"hysteria2-web/internal/models"
 )
 
-// Times are milliseconds to a verified response. Zero means no valid reply,
-// -1 denotes a CAPTCHA redirect on a RU site, omitted means not tested.
+// Times are milliseconds to a verified response. Zero means no valid reply.
+// Omitted fields indicate that the service was not tested.
 type ServiceResults struct {
 	CheckedAt time.Time `json:"checkedAt"`
 	Telegram  int       `json:"telegram"`
@@ -22,9 +22,18 @@ type ServiceResults struct {
 }
 
 type WebResults struct {
-	Yandex  int `json:"yandex"`
-	Mail    int `json:"mail"`
 	YouTube int `json:"youtube"`
+	*SiteResults
+}
+
+// Keep this group optional so reports from older agents do not appear
+// to have failed all of the new HTTP checks.
+type SiteResults struct {
+	Lenta   int `json:"lenta"`
+	Rambler int `json:"rambler"`
+	ChatGPT int `json:"chatgpt"`
+	Gemini  int `json:"gemini"`
+	GitHub  int `json:"github"`
 }
 
 func (s ServiceResults) forKind(kind string) *ServiceResults {
@@ -42,9 +51,14 @@ func (s ServiceResults) ForProxy(kind string, now time.Time) *ServiceResults {
 	if age := now.Sub(s.CheckedAt); age > 3*time.Minute || age < -15*time.Second || !valid(s.Telegram) {
 		return nil
 	}
-	site := func(n int) bool { return n == captchaRequired || valid(n) }
-	if w := s.WebResults; w != nil && (!site(w.Yandex) || !site(w.Mail) || !valid(w.YouTube)) {
-		return nil
+	if w := s.WebResults; w != nil {
+		if !valid(w.YouTube) {
+			return nil
+		}
+		if sites := w.SiteResults; sites != nil && (!valid(sites.Lenta) || !valid(sites.Rambler) ||
+			!valid(sites.ChatGPT) || !valid(sites.Gemini) || !valid(sites.GitHub)) {
+			return nil
+		}
 	}
 	return s.forKind(kind)
 }
@@ -142,28 +156,28 @@ func (m *Manager) scheduleChecks(round int64, now time.Time, measure func(contex
 	}
 }
 
-func (s ServiceResults) availability() [4]int {
-	v := [4]int{min(1, s.Telegram)}
-	if s.WebResults != nil {
-		v[1], v[2], v[3] = min(1, s.Yandex), min(1, s.Mail), min(1, s.YouTube)
+func (s ServiceResults) availability() [7]bool {
+	if s.WebResults == nil || s.SiteResults == nil {
+		return [7]bool{s.Telegram > 0, s.WebResults != nil && s.YouTube > 0}
 	}
-	return v
+	return [7]bool{s.Telegram > 0, s.YouTube > 0, s.Lenta > 0, s.Rambler > 0,
+		s.ChatGPT > 0, s.Gemini > 0, s.GitHub > 0}
 }
 
 func (s ServiceResults) logPath(path probePath) {
 	value := func(ms int) string {
-		switch ms {
-		case 0:
+		if ms == 0 {
 			return "unavailable"
-		case captchaRequired:
-			return "captcha"
-		default:
-			return strconv.Itoa(ms) + "ms"
 		}
+		return strconv.Itoa(ms) + "ms"
 	}
 	web := ""
 	if s.WebResults != nil {
-		web = " yandex=" + value(s.Yandex) + " mail=" + value(s.Mail) + " youtube=" + value(s.YouTube)
+		web = " youtube=" + value(s.YouTube)
+		if s.SiteResults != nil {
+			web += " lenta=" + value(s.Lenta) + " rambler=" + value(s.Rambler) + " chatgpt=" + value(s.ChatGPT) +
+				" gemini=" + value(s.Gemini) + " github=" + value(s.GitHub)
+		}
 	}
 	log.Printf("proxy: route=%d exit=%d telegram=%s%s", path.route, path.exit, value(s.Telegram), web)
 }
@@ -179,11 +193,14 @@ func measurePath(parent context.Context, path probePath, web bool) ServiceResult
 	var wg sync.WaitGroup
 	wg.Go(func() { results.Telegram = probeTelegram(ctx, t.dialPublic) })
 	if web {
-		w := &WebResults{}
+		w := &WebResults{SiteResults: &SiteResults{}}
 		results.WebResults = w
-		wg.Go(func() { w.Yandex = probeWeb(ctx, t.dialPublic, "yandex") })
-		wg.Go(func() { w.Mail = probeWeb(ctx, t.dialPublic, "mail") })
+		wg.Go(func() { w.Lenta = probeWeb(ctx, t.dialPublic, "lenta") })
+		wg.Go(func() { w.Rambler = probeWeb(ctx, t.dialPublic, "rambler") })
 		wg.Go(func() { w.YouTube = probeWeb(ctx, t.dialPublic, "youtube") })
+		wg.Go(func() { w.ChatGPT = probeWeb(ctx, t.dialPublic, "chatgpt") })
+		wg.Go(func() { w.Gemini = probeWeb(ctx, t.dialPublic, "gemini") })
+		wg.Go(func() { w.GitHub = probeWeb(ctx, t.dialPublic, "github") })
 	}
 	wg.Wait()
 	results.CheckedAt = time.Now().UTC()

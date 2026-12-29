@@ -1,24 +1,17 @@
 import type { Protocol, ProxyServices } from '@/api/proxies'
 
-// Zero means the route was tested but the service did not respond.
-export type Reading = number | 'partial' | 'captcha' | undefined
+// Zero means the service check failed. Missing measurements stay unknown.
+export type Reading = number | 'partial' | undefined
 type Row = [name: string, value: Reading]
 
 function measured(ms?: number) {
   return ms !== undefined && Number.isInteger(ms) && ms >= 0 && ms <= 10000 ? ms : undefined
 }
 
-function site(ms?: number) {
-  return ms === -1 ? 'captcha' : measured(ms)
-}
-
-function russianSites(yandex: ReturnType<typeof site>, mail: ReturnType<typeof site>): Reading {
-  if (yandex === undefined || mail === undefined) return
-  if (yandex === 'captcha' || mail === 'captcha') {
-    return (typeof yandex === 'number' && yandex > 0) || (typeof mail === 'number' && mail > 0) ? 'partial' : 'captcha'
-  }
-  if ((yandex === 0) !== (mail === 0)) return 'partial'
-  return Math.round((yandex + mail) / 2)
+function russianSites(lenta?: number, rambler?: number): Reading {
+  if (lenta === undefined || rambler === undefined) return
+  if ((lenta === 0) !== (rambler === 0)) return 'partial'
+  return Math.round((lenta + rambler) / 2)
 }
 
 export function serviceReadings(kind: Protocol, data?: ProxyServices, now = Date.now()) {
@@ -32,12 +25,17 @@ export function serviceReadings(kind: Protocol, data?: ProxyServices, now = Date
   if (kind === 'mtproto') {
     summary.push(['Только Telegram', telegram])
   } else {
-    const yandex = site(data.yandex)
-    const mail = site(data.mail)
-    const youtube = measured(data.youtube)
-    summary.push(['RU', russianSites(yandex, mail)], ['TG', telegram], ['YouTube', youtube])
-    details.unshift(['ya.ru', yandex], ['mail.ru', mail])
-    details.push(['YouTube', youtube])
+    const lenta = measured(data.lenta)
+    const rambler = measured(data.rambler)
+    const sites: Row[] = [
+      ['YouTube', measured(data.youtube)],
+      ['ChatGPT', measured(data.chatgpt)],
+      ['Gemini', measured(data.gemini)],
+      ['GitHub', measured(data.github)],
+    ]
+    summary.push(['RU', russianSites(lenta, rambler)], ['TG', telegram], ...sites)
+    details.unshift(['lenta.ru', lenta], ['www.rambler.ru', rambler])
+    details.push(...sites)
   }
   return { checkedAt: data.checkedAt, summary, details }
 }

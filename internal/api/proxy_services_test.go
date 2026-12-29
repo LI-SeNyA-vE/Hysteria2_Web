@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -64,35 +65,47 @@ func TestProxyServiceReports(t *testing.T) {
 		}
 		return appproxy.Report{ID: p.ID, Port: p.Port, Revision: p.Revision, State: "running",
 			Services: &appproxy.ServiceResults{CheckedAt: now, Telegram: 100,
-				WebResults: &appproxy.WebResults{Yandex: 35, Mail: 0, YouTube: 46}}}
+				WebResults: &appproxy.WebResults{YouTube: 46, SiteResults: &appproxy.SiteResults{
+					Lenta: 35, Rambler: 0, ChatGPT: 120, Gemini: 155, GitHub: 20}}}}
 	}
 	web, tg := report("socks5", 1080), report("mtproto", 8443)
 	beat("other", web)
 	if list()[web.ID] != nil {
 		t.Fatal("accepted another node's report")
 	}
-	invalid := make([]appproxy.Report, 6)
+	legacy := report("socks5", 1080)
+	legacy.Services = nil
+	if err := json.Unmarshal([]byte(`{"telegram":88,"youtube":53,"mail":40,"yandex":-1}`), &legacy.Services); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Services.CheckedAt = now
+	invalid := make([]appproxy.Report, 7)
 	for i := range invalid {
 		invalid[i] = report("socks5", 1080)
 	}
 	invalid[0].Services = nil // Older agent.
 	invalid[1].Services.CheckedAt = now.Add(-4 * time.Minute)
 	invalid[2].Services.Telegram = -1
-	invalid[3].Services.WebResults.Mail = 10001
+	invalid[3].Services.GitHub = 10001
 	invalid[4].State = "busy"
 	invalid[5].Revision--
-	beat("entry", append(invalid, web, tg)...)
+	invalid[6].Services.Lenta = -1
+	beat("entry", append(invalid, web, tg, legacy)...)
 	rows := list()
 	for i, r := range invalid {
 		if rows[r.ID] != nil {
 			t.Errorf("invalid report %d was displayed", i)
 		}
 	}
-	if v := rows[web.ID]; v["checkedAt"] == nil || v["telegram"] != 100.0 || v["yandex"] != 35.0 || v["mail"] != 0.0 || v["youtube"] != 46.0 {
-		t.Fatalf("missing service or zero latency value: %v", v)
-	}
-	if v := rows[tg.ID]; len(v) != 2 || v["checkedAt"] == nil || v["telegram"] != 100.0 {
-		t.Fatalf("expected only Telegram for MTProto: %v", v)
+	for id, want := range map[uint]map[string]any{
+		web.ID:    {"telegram": 100.0, "youtube": 46.0, "lenta": 35.0, "rambler": 0.0, "chatgpt": 120.0, "gemini": 155.0, "github": 20.0},
+		tg.ID:     {"telegram": 100.0},
+		legacy.ID: {"telegram": 88.0, "youtube": 53.0},
+	} {
+		want["checkedAt"] = now.Format(time.RFC3339Nano)
+		if !maps.Equal(rows[id], want) {
+			t.Errorf("proxy %d services = %v, want %v", id, rows[id], want)
+		}
 	}
 
 	w := httptest.NewRecorder()
