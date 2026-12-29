@@ -32,9 +32,10 @@ func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request)
 		nameByID[u.ID] = u.Name
 	}
 
+	origin := s.profileOrigin()
 	dtos := make([]subscriptionDTO, len(subs))
 	for i, sub := range subs {
-		dtos[i] = toSubscriptionDTO(sub, nameByID[sub.UserID], s.subscriptionOrigin)
+		dtos[i] = toSubscriptionDTO(sub, nameByID[sub.UserID], origin)
 	}
 	writeJSON(w, http.StatusOK, dtos)
 }
@@ -70,7 +71,7 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, "ошибка создания подписки")
 		return
 	}
-	writeJSON(w, http.StatusCreated, toSubscriptionDTO(sub, user.Name, s.subscriptionOrigin))
+	writeJSON(w, http.StatusCreated, toSubscriptionDTO(sub, user.Name, s.profileOrigin()))
 }
 
 func (s *Server) handleDeleteSubscription(w http.ResponseWriter, r *http.Request) {

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
+	"gorm.io/gorm"
+	"hysteria2-web/internal/models"
 )
 
 const acmeDomainSetting = "hy2_acme_domain"
@@ -247,7 +249,7 @@ func (m *Manager) runACME(ctx context.Context, domain string, restoring bool) {
 			report("error", err)
 			return
 		}
-		if err := m.db.SetSetting(acmeDomainSetting, domain); err != nil {
+		if err := m.saveACMEIdentity(domain); err != nil {
 			restore()
 			report("error", err)
 			return
@@ -305,4 +307,19 @@ func replaceACMEFile(path string, value []byte) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// Commit client identity only after certificate verification and successful reload.
+func (m *Manager) saveACMEIdentity(domain string) error {
+	return m.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.Server{}).Where("name = ? AND role = ?", "main", models.RoleMainNode1).Update("sni", domain).Error; err != nil {
+			return err
+		}
+		for _, key := range []string{models.SettingSNI, acmeDomainSetting} {
+			if err := tx.Save(&models.Setting{Key: key, Value: domain}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

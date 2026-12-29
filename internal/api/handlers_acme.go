@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"hysteria2-web/internal/cluster"
@@ -38,7 +40,7 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if server.Role == models.RoleNode1 && s.registry != nil && server.NodeKeyHash != "" {
-		if err := s.registry.EnableTLS(request.Domain); err != nil {
+		if err := s.registry.EnableTLS(zoneName(request.Domain)); err != nil {
 			writeErr(w, 409, err.Error())
 			return
 		}
@@ -49,13 +51,26 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "выпуск недоступен")
 		return
 	}
-	config := s.db.HysteriaConfig(server)
-	host := config.SNI
-	if host == "" {
-		host = server.PublicIP
+	request.Domain = strings.ToLower(strings.TrimSpace(request.Domain))
+	if s.registry == nil || request.Domain == "" {
+		writeErr(w, 400, "Укажи домен Main")
+		return
 	}
-	if !strings.EqualFold(host, strings.TrimSpace(request.Domain)) {
-		writeErr(w, http.StatusBadRequest, "полное имя должно совпадать с адресом подключения или SNI выбранного сервера")
+	if u, err := url.Parse(s.subscriptionOrigin); err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil && !strings.EqualFold(u.Hostname(), request.Domain) {
+		writeErr(w, 409, "Используй домен публичного адреса панели "+u.Hostname()+", чтобы сертификат подходил для подписок.")
+		return
+	}
+	if s.manager.HasExternalTLS() {
+		writeErr(w, 409, "Действующий сертификат уже настроен")
+		return
+	}
+	check, err := s.registry.CertificateDNS(r.Context(), request.Domain, false)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if !check.OK {
+		writeErr(w, 409, check.Message)
 		return
 	}
 	if err := s.manager.IssueACME(request.Domain); err != nil {
@@ -84,15 +99,8 @@ func (s *Server) handleCertificateDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
-	if domain != "" && server.Role == models.RoleMainNode1 {
-		host := s.db.HysteriaConfig(server).SNI
-		if host == "" {
-			host = server.PublicIP
-		}
-		if !strings.EqualFold(domain, host) {
-			writeErr(w, 400, "Сначала сохрани этот домен в поле SNI на вкладке «Подключение».")
-			return
-		}
+	if server.Role == models.RoleNode1 {
+		domain = zoneName(domain)
 	}
 	result, err := s.registry.CertificateDNS(r.Context(), domain, server.Role == models.RoleNode1)
 	if err != nil {
