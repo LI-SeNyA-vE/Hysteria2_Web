@@ -41,6 +41,16 @@ func public(ip netip.Addr) bool {
 // Resolve once, reject private, local and metadata destinations, then dial
 // the checked numeric address. Never pass the hostname to a second resolver.
 func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := t.dialPublic(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return meter{conn, t}, nil
+}
+
+// Service probes use the same destination checks and route as users without
+// charging the network check to one of the accounts sharing that route.
+func (t *task) dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -72,7 +82,7 @@ func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error)
 	for _, ip := range ips {
 		conn, err := t.connect(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(p)))
 		if err == nil {
-			return meter{conn, t}, nil
+			return conn, nil
 		}
 	}
 	return nil, errors.New("no public destination")

@@ -11,6 +11,13 @@ export interface ProxyPort {
 export const getProxyPorts = () => apiFetch<ProxyPort[]>('/proxy-ports')
 export const saveProxyPort = ({serverId, ...settings}: ProxyPort & {previousPort: number, groupSize: number}) =>
   apiFetch<void>(`/servers/${serverId}/proxy-ports`, { method: 'PUT', body: JSON.stringify(settings) })
+export interface ProxyServices {
+  checkedAt: string
+  telegram: number
+  yandex?: number
+  mail?: number
+  youtube?: number
+}
 export interface ProxyInfo {
   id: number
   revision?: number
@@ -23,6 +30,7 @@ export interface ProxyInfo {
   port: number
   state: string
   detail?: string
+  services?: ProxyServices
   reported?: string
   autoFirewall: boolean
   firewall?: string

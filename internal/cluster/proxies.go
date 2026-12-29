@@ -37,7 +37,9 @@ func (r *Registry) saveReports(server uint, reports []appproxy.Report) {
 	})
 	if err != nil {
 		log.Printf("cluster: ошибка записи состояния прокси сервера %d: %v", server, err)
+		return
 	}
+	r.services.store(server, reports)
 }
 
 // Only known codes can reach the admin UI. Older agents omit both fields.
@@ -153,6 +155,7 @@ func (r *Registry) RunProxies(ctx context.Context, m *appproxy.Manager) {
 		if r.db.Where("name = ?", "main").First(&main).Error == nil {
 			r.saveReports(main.ID, m.Reports())
 			m.Apply(r.proxyList(main.ID, true))
+			m.CheckServices(r.services.round.Load())
 		}
 		select {
 		case <-ctx.Done():

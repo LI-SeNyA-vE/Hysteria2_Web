@@ -148,6 +148,7 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 	}
 	if a.proxies != nil {
 		a.proxies.Apply(desired.Proxies)
+		a.proxies.CheckServices(desired.ServiceRound)
 		if ip := a.peer; ip.IsValid() && len(desired.MainChecks) <= 4 {
 			for _, c := range desired.MainChecks {
 				go func() {

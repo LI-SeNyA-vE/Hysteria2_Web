@@ -24,7 +24,7 @@ export function RefreshStatus({ sources, probe = false }: { sources: string[], p
     }
   }
   return <Button type="button" size="sm" variant="outline" loading={pending} onClick={refresh}
-    title={probe ? 'Запросить проверку TCP при следующей синхронизации' : 'Загрузить актуальные данные'}
+    title={probe ? 'Проверить порты и доступность сервисов при следующей синхронизации' : 'Загрузить актуальные данные'}
     aria-label="Обновить статусы">
     <RefreshCw size={14} />
     {error ? 'Повторить' : 'Обновить статусы'}

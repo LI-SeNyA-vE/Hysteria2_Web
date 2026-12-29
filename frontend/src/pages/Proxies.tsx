@@ -1,7 +1,7 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cable, ChevronRight, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Pencil, Trash2 } from 'lucide-react'
+import { Cable, ChevronDown, ChevronRight, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Pencil, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { VPNRoute } from '@/components/RouteEditor'
 import { Link } from 'react-router-dom'
@@ -16,6 +16,7 @@ import { Select } from '@/components/ui/select'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { copyToClipboard, formatBytes } from '@/lib/utils'
+import { serviceReadings, type Reading } from '@/lib/proxyServices'
 import type { Server } from '@/types'
 
 const states: Record<string, string> = {
@@ -47,6 +48,46 @@ function TelegramStatus({ proxy: p }: { proxy: ProxyInfo }) {
   return <p className={`mt-1 text-xs ${tone}`} title={p.reported && 'Отчёт сервера за ' + new Date(p.reported).toLocaleTimeString('ru')}>
     {telegramStates[p.detail]}
   </p>
+}
+
+function ResponseTime({ value, compact }: { value: Reading, compact?: boolean }) {
+  if (value === undefined) return <span className="text-sub">Нет данных</span>
+  if (value === 'captcha') return <span className="text-warning">{compact ? 'CAPTCHA' : 'Требуется CAPTCHA'}</span>
+  if (value === 'partial') return <span className="text-warning">
+    <span aria-hidden="true">1/2</span><span className="sr-only">Доступен один из двух сайтов</span>
+  </span>
+  if (value === 0) return <span className="text-danger">{compact ? 'нет' : 'Недоступно'}</span>
+  return <span className="text-success">{value} мс</span>
+}
+
+function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boolean }) {
+  const checks = offline ? undefined : serviceReadings(p.kind, p.services)
+  const telegramOnly = p.kind === 'mtproto'
+  return <details className="group mt-1.5 text-xs text-sub tabular-nums">
+    <summary className="flex items-center justify-between gap-1 min-h-7 rounded-md cursor-pointer list-none hover:text-text [&::-webkit-details-marker]:hidden">
+      <span className="sr-only">Доступность сервисов через {p.name}. </span>
+      <span className="flex flex-wrap gap-x-3 gap-y-1">
+        {checks ? checks.summary.map(([name, value]) =>
+          <span key={name} className="whitespace-nowrap">{name} <ResponseTime value={value} compact/></span>
+        ) : (telegramOnly ? 'Только Telegram' : 'Сервисы') + ' · нет данных'}
+      </span>
+      <ChevronDown size={14} aria-hidden="true" className="shrink-0 group-open:rotate-180"/>
+    </summary>
+    <div className="w-0 min-w-full mt-1 pt-2 border-t border-white/[.08] leading-relaxed space-y-2">
+      {checks && <dl className="space-y-1">
+        {checks.details.map(([name, value]) =>
+          <div className="flex justify-between gap-2 flex-wrap" key={name}>
+            <dt className="text-text">{name}</dt>
+            <dd><ResponseTime value={value}/></dd>
+          </div>
+        )}
+      </dl>}
+      <p>Время ответа по маршруту от входного сервера. Задержка до вашего устройства сюда не входит.</p>
+      {!telegramOnly && <p>RU — среднее время ответа двух сайтов. При отметке 1/2 только один прошёл проверку. Доступность YouTube не гарантирует воспроизведение видео.</p>}
+      <p>{checks && <>Проверено в <time dateTime={checks.checkedAt}>{new Date(checks.checkedAt).toLocaleTimeString('ru')}</time>. </>}
+        Автопроверка каждые 2 мин.</p>
+    </div>
+  </details>
 }
 
 function BusyStatus({ proxy: p }: { proxy: ProxyInfo }) {
@@ -166,6 +207,7 @@ export function Proxies() {
                   {p.state === 'busy' && <BusyStatus proxy={p}/>}
                   <TelegramStatus proxy={p}/>
                   {running && <PortStatus proxy={p} main={node?.name === 'main'}/>}
+                  {running && <ServiceStatus proxy={p} offline={list.isError || list.fetchStatus === 'paused'}/>}
                 </td>
                 <td className="pl-2 pr-6 py-5">
                   <div className="flex items-center justify-end">

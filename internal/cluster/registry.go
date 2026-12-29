@@ -29,6 +29,7 @@ const maxNodeLogLines = 500
 
 // Registry — серверная сторона протокола (работает на main).
 type Registry struct {
+	services     serviceCache
 	Challenges   hysteria.Challenges
 	tlsContext   context.Context
 	db           *db.DB
@@ -158,6 +159,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	if req.SupportsProxies && req.KeyHash != "" && s.Name != "main" {
 		r.saveReports(s.ID, req.ProxyReports)
 		desired.Proxies = r.proxyList(s.ID, req.SharedProxies)
+		desired.ServiceRound = r.services.round.Load()
 		r.proxyChecks(s, req, &desired)
 	}
 	return desired, nil

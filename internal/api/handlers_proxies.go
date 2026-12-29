@@ -15,13 +15,15 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"hysteria2-web/internal/appproxy"
 	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
 
 type proxyView struct {
 	models.AppProxy
-	Host string `json:"host"`
+	Host     string                   `json:"host"`
+	Services *appproxy.ServiceResults `json:"services,omitempty"`
 }
 
 func (s *Server) proxyHost(node models.Server, kind string) string {
@@ -50,7 +52,7 @@ func (s *Server) proxyHost(node models.Server, kind string) string {
 func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 	var rows []models.AppProxy
 	var nodes []models.Server
-	if s.db.Omit("Secret").Order("id DESC").Find(&rows).Error != nil || s.db.Find(&nodes).Error != nil {
+	if s.db.Omit("Secret", "Login").Order("id DESC").Find(&rows).Error != nil || s.db.Find(&nodes).Error != nil {
 		writeErr(w, 500, "Не удалось загрузить прокси")
 		return
 	}
@@ -83,7 +85,11 @@ func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 		if p.State != "busy" && p.State != "running" {
 			p.Detail = ""
 		}
-		result = append(result, proxyView{p, host})
+		view := proxyView{AppProxy: p, Host: host}
+		if s.registry != nil && p.State == "running" {
+			view.Services = s.registry.ProxyServices(p, now)
+		}
+		result = append(result, view)
 	}
 	writeJSON(w, 200, result)
 }
@@ -236,7 +242,7 @@ func (s *Server) proxyAccess(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Проверьте адрес и сертификат")
 		return
 	}
-	writeJSON(w, 200, proxyView{p, host})
+	writeJSON(w, 200, proxyView{AppProxy: p, Host: host})
 }
 func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -290,11 +296,14 @@ func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-// Queue a fresh TCP check on the next authenticated heartbeat.
+// Queue fresh TCP and service checks on the next sync.
 func (s *Server) refreshProxies(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.Model(&models.AppProxy{}).Where("enabled=? AND state=?", true, "running").Update("checked", nil).Error; err != nil {
 		writeErr(w, 500, "Не удалось запросить проверку")
 		return
+	}
+	if s.registry != nil {
+		s.registry.RefreshProxyServices()
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

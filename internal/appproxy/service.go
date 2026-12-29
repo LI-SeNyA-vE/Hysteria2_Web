@@ -20,17 +20,21 @@ import (
 )
 
 type Report struct {
-	Revision       uint   `json:"revision,omitempty"`
-	Firewall       string `json:"firewall,omitempty"`
-	ID             uint   `json:"id"`
-	Port           int    `json:"port"`
-	Used           int64  `json:"used"`
-	State          string `json:"state"`
-	BusyReason     string `json:"busyReason,omitempty"`
-	TelegramStatus string `json:"telegramStatus,omitempty"`
-	Alternative    int    `json:"alternative,omitempty"`
+	Services       *ServiceResults `json:"services,omitempty"`
+	ServiceRound   int64           `json:"serviceRound,omitempty"`
+	Revision       uint            `json:"revision,omitempty"`
+	Firewall       string          `json:"firewall,omitempty"`
+	ID             uint            `json:"id"`
+	Port           int             `json:"port"`
+	Used           int64           `json:"used"`
+	State          string          `json:"state"`
+	BusyReason     string          `json:"busyReason,omitempty"`
+	TelegramStatus string          `json:"telegramStatus,omitempty"`
+	Alternative    int             `json:"alternative,omitempty"`
 }
 type Manager struct {
+	checks      map[probePath]*routeCheck
+	probeSlots  chan struct{}
 	route       func(uint, uint) string
 	endpoints   map[int]*endpoint
 	reserved    map[int]bool
@@ -146,17 +150,23 @@ func (m *Manager) Reports() []Report {
 			state = "pending"
 		}
 		status := t.state
-		if status == "running" && t.cfg.ExitID != 0 && (t.route == nil || t.route(t.cfg.RouteID, t.cfg.ExitID) == "") {
-			status = "route"
-		}
 		report := Report{
 			ID: id, Revision: t.cfg.Revision, Port: t.cfg.Port, Used: t.used.Load(),
 			Firewall: state, State: status,
 		}
+		if status == "running" {
+			path, ok := t.probePath()
+			if !ok {
+				report.State = "route"
+			} else if c := m.checks[path]; c != nil && c.result != nil {
+				report.Services = c.result.forKind(t.cfg.Kind)
+				report.ServiceRound = c.round
+			}
+		}
 		if status == "busy" {
 			report.BusyReason, report.Alternative = t.conflict.reason, t.conflict.alternative
 		}
-		if status == "running" && t.cfg.Kind == "mtproto" {
+		if report.State == "running" && t.cfg.Kind == "mtproto" {
 			report.TelegramStatus = t.telegramActivity.status(time.Now())
 		}
 		out = append(out, report)

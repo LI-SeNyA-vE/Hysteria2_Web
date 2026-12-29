@@ -75,6 +75,7 @@ type CascadeClientConfig = hyconfig.CascadeClientConfig
 // DesiredNodeConfig — желаемое состояние ноды; main отвечает им на register/heartbeat.
 // Version меняется только при изменении контента — нода применяет только при version != lastApplied.
 type DesiredNodeConfig struct {
+	ServiceRound        int64                `json:"serviceRound,omitempty"`
 	MainChecks          []ProxyCheck         `json:"mainChecks,omitempty"`
 	Proxies             []models.AppProxy    `json:"proxies,omitempty"`
 	TLSDomain           string               `json:"tlsDomain,omitempty"`
