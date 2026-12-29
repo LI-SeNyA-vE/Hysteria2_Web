@@ -32,7 +32,7 @@ const firewallStates: Record<string, string> = {
 }
 
 const telegramStates: Record<string, string> = {
-  idle: 'Нет активности с этим ключом за 2 мин',
+  idle: 'Нет активности за 2 мин',
   connecting: 'Подключение к Telegram…',
   answered: 'Telegram ответил за последние 2 мин',
   rejected: 'Прокси отклонил подключение · проверьте время на устройстве',
@@ -46,7 +46,7 @@ function TelegramStatus({ proxy: p }: { proxy: ProxyInfo }) {
   const tone = p.detail === 'answered' ? 'text-success'
     : ['idle', 'connecting'].includes(p.detail) ? 'text-sub' : 'text-warning'
   return <p className={`mt-1 text-xs ${tone}`} title={p.reported && 'Отчёт сервера за ' + new Date(p.reported).toLocaleTimeString('ru')}>
-    {telegramStates[p.detail]}
+    <span className="text-sub">Ключ · </span>{telegramStates[p.detail]}
   </p>
 }
 
@@ -57,7 +57,14 @@ function ResponseTime({ value, compact }: { value: Reading, compact?: boolean })
   if (value === 'partial') return <span className="text-warning">
     <span aria-hidden="true">1/2</span><span className="sr-only">Доступен один из двух сайтов</span>
   </span>
-  if (value === 0) return <span className="text-danger">{compact ? 'нет' : 'Недоступно'}</span>
+  if (typeof value === 'object') {
+    const count = value.availableDCs
+    return <span className={count === 5 ? 'text-success' : count === 0 ? 'text-danger' : 'text-warning'}>
+      <span aria-hidden="true">{count}/5 ДЦ</span>
+      <span className="sr-only">Дата-центров с ответом {count} из 5</span>
+    </span>
+  }
+  if (value === 0) return <span className="text-danger">{compact ? 'нет' : 'Нет ответа'}</span>
   return <span className="text-success">{value} мс</span>
 }
 
@@ -65,19 +72,29 @@ function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boole
   const checks = offline ? undefined : serviceReadings(p.kind, p.services)
   const telegramOnly = p.kind === 'mtproto'
   return <details className="group @container mt-2 min-w-36 text-xs text-sub tabular-nums">
-    <summary className="flex items-center justify-between gap-1 min-h-7 rounded-md cursor-pointer list-none hover:text-text [&::-webkit-details-marker]:hidden">
+    <summary className="flex flex-wrap items-center justify-between gap-1 min-h-7 rounded-md cursor-pointer list-none hover:text-text [&::-webkit-details-marker]:hidden">
       <span className="sr-only">Доступность сервисов через {p.name}. </span>
-      <span className={checks && !telegramOnly ? 'grid grow grid-cols-2 @[13rem]:grid-cols-3 gap-x-2 gap-y-1.5' : ''}>
+      <span className={checks && !telegramOnly ? 'grid min-w-0 flex-1 grid-cols-2 @[13rem]:grid-cols-3 gap-x-2 gap-y-1.5' : 'min-w-0 flex-1'}>
+        {telegramOnly && 'Маршрут · '}
         {checks ? checks.summary.map(([name, value]) =>
           <span key={name} className={telegramOnly ? '' : 'flex flex-col @[23rem]:flex-row gap-x-1 whitespace-nowrap'}>
             {name} <ResponseTime value={value} compact/>
           </span>
-        ) : (telegramOnly ? 'Только Telegram' : 'Сервисы') + ' · нет данных'}
+        ) : (telegramOnly ? 'Telegram' : 'Сервисы') + ' · нет данных'}
       </span>
       <ChevronDown size={14} aria-hidden="true" className="shrink-0 group-open:rotate-180"/>
+      {telegramOnly && checks && checks.details.length === 5 && (
+        <span className="grid w-full grid-cols-2 @[12rem]:grid-cols-3 @[16rem]:grid-cols-5 gap-1 text-[11px] leading-4">
+          {checks.details.map(([name, value]) =>
+            <span key={name} className="flex flex-col">
+              {name} <ResponseTime value={value} compact/>
+            </span>
+          )}
+        </span>
+      )}
     </summary>
     <div className="w-0 min-w-full mt-1 pt-2 border-t border-white/[.08] leading-relaxed space-y-2">
-      {checks && <dl className="space-y-1">
+      {checks && !telegramOnly && <dl className="space-y-1">
         {checks.details.map(([name, value]) =>
           <div className="flex justify-between gap-2 flex-wrap" key={name}>
             <dt className="text-text">{name}</dt>
@@ -85,7 +102,8 @@ function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boole
           </div>
         )}
       </dl>}
-      <p>Время ответа по маршруту от входного сервера. Задержка до вашего устройства сюда не входит.</p>
+      <p>Замер до дата-центров Telegram идёт от входного сервера через выбранный выход. Время от телефона до сервера сюда не входит.</p>
+      {telegramOnly && <p>MTProto работает только с Telegram. Проверка маршрута не использует ваш ключ.</p>}
       {!telegramOnly && <>
         <p>RU — среднее время ответа двух сайтов. При отметке 1/2 только один прошёл проверку.</p>
         <p>Доступность веб-страниц не гарантирует вход в аккаунт, генерацию ответов или воспроизведение видео.</p>

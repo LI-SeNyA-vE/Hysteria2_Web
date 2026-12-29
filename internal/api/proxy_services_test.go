@@ -2,8 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +69,12 @@ func TestProxyServiceReports(t *testing.T) {
 					Lenta: 35, Rambler: 0, ChatGPT: 120, Gemini: 155, GitHub: 20}}}}
 	}
 	web, tg := report("socks5", 1080), report("mtproto", 8443)
+	web.Services.TelegramDCs = []int{89, 100, 92, 111, 121}
+	tg.Services.Telegram = 0 // DC2 timed out, but other DCs answered.
+	tg.Services.TelegramDCs = []int{1, 0, 45, 0, 10000}
+	timeouts := report("mtproto", 8443)
+	timeouts.Services.Telegram = 0
+	timeouts.Services.TelegramDCs = make([]int, 5)
 	beat("other", web)
 	if list()[web.ID] != nil {
 		t.Fatal("accepted another node's report")
@@ -90,7 +96,15 @@ func TestProxyServiceReports(t *testing.T) {
 	invalid[4].State = "busy"
 	invalid[5].Revision--
 	invalid[6].Services.Lenta = -1
-	beat("entry", append(invalid, web, tg, legacy)...)
+	for _, dcs := range [][]int{
+		{0, 100, -1, 0, 0}, {0, 100, 0, 0, 10001}, {0, 99, 0, 0, 0},
+		{0, 100, 0, 0}, {0, 100, 0, 0, 0, 0},
+	} {
+		bad := report("mtproto", 8443)
+		bad.Services.TelegramDCs = dcs
+		invalid = append(invalid, bad)
+	}
+	beat("entry", append(invalid, web, tg, timeouts, legacy)...)
 	rows := list()
 	for i, r := range invalid {
 		if rows[r.ID] != nil {
@@ -98,12 +112,16 @@ func TestProxyServiceReports(t *testing.T) {
 		}
 	}
 	for id, want := range map[uint]map[string]any{
-		web.ID:    {"telegram": 100.0, "youtube": 46.0, "lenta": 35.0, "rambler": 0.0, "chatgpt": 120.0, "gemini": 155.0, "github": 20.0},
-		tg.ID:     {"telegram": 100.0},
-		legacy.ID: {"telegram": 88.0, "youtube": 53.0},
+		web.ID: {
+			"telegram": 100.0, "telegramDCs": []any{89.0, 100.0, 92.0, 111.0, 121.0},
+			"youtube": 46.0, "lenta": 35.0, "rambler": 0.0, "chatgpt": 120.0, "gemini": 155.0, "github": 20.0,
+		},
+		tg.ID:       {"telegram": 0.0, "telegramDCs": []any{1.0, 0.0, 45.0, 0.0, 10000.0}},
+		timeouts.ID: {"telegram": 0.0, "telegramDCs": []any{0.0, 0.0, 0.0, 0.0, 0.0}},
+		legacy.ID:   {"telegram": 88.0, "youtube": 53.0},
 	} {
 		want["checkedAt"] = now.Format(time.RFC3339Nano)
-		if !maps.Equal(rows[id], want) {
+		if !reflect.DeepEqual(rows[id], want) {
 			t.Errorf("proxy %d services = %v, want %v", id, rows[id], want)
 		}
 	}

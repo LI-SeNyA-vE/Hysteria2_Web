@@ -3,11 +3,14 @@ package appproxy
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/9seconds/mtg/v2/essentials"
 	"hysteria2-web/internal/models"
 )
 
@@ -52,7 +55,7 @@ func TestChecksShareOnlyAnActivePath(t *testing.T) {
 	var calls atomic.Int32
 	measure := func(ctx context.Context, path probePath, web bool) ServiceResults {
 		calls.Add(1)
-		s := ServiceResults{CheckedAt: now, Telegram: 14}
+		s := ServiceResults{CheckedAt: now, Telegram: 14, TelegramDCs: []int{9, 14, 11, 0, 7}}
 		if path.exit == 0 {
 			if web || path.endpoint != "" {
 				t.Error("web test scheduled on Telegram-only path")
@@ -63,6 +66,7 @@ func TestChecksShareOnlyAnActivePath(t *testing.T) {
 			t.Error("wrong SOCKS route or targets")
 		}
 		s.Telegram = 94
+		s.TelegramDCs = []int{82, 94, 0, 56, 73}
 		s.WebResults = &WebResults{YouTube: 97, SiteResults: &SiteResults{Lenta: 19, Rambler: 0, ChatGPT: 46, Gemini: 89, GitHub: 25}}
 		return s
 	}
@@ -88,7 +92,11 @@ func TestChecksShareOnlyAnActivePath(t *testing.T) {
 		if r.ID <= 2 && (r.Services.WebResults != nil || r.TelegramStatus != "idle") {
 			t.Fatal("web or customer activity reported for Telegram")
 		}
-		if r.ID == 1 && r.Services.Telegram != 14 || r.ID != 1 && r.Services.Telegram != 94 {
+		want := []int{82, 94, 0, 56, 73}
+		if r.ID == 1 {
+			want = []int{9, 14, 11, 0, 7}
+		}
+		if r.Services.Telegram != want[1] || !slices.Equal(r.Services.TelegramDCs, want) {
 			t.Fatal("wrong Telegram result")
 		}
 		if r.ID > 2 && (r.Services.WebResults == nil || r.Services.SiteResults == nil ||
@@ -152,7 +160,7 @@ func TestTelegramProbeRequiresReplyAndHonorsDeadline(t *testing.T) {
 	deadline, _ := ctx.Deadline()
 	client, peer := net.Pipe()
 	defer peer.Close()
-	ms := probeTelegram(ctx, func(context.Context, string, string) (net.Conn, error) {
+	ms := probeTelegram(ctx, 2, func(context.Context, string, string) (net.Conn, error) {
 		return client, nil
 	})
 	if ms != 0 || time.Until(deadline) > time.Millisecond {
@@ -162,21 +170,61 @@ func TestTelegramProbeRequiresReplyAndHonorsDeadline(t *testing.T) {
 
 func TestServiceCheckUsesCascade(t *testing.T) {
 	ln := loopbackListener(t)
-	got := make(chan bool, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	ln.(*net.TCPListener).SetDeadline(deadline)
+	got := make(chan ServiceResults, 1)
 	go func() {
-		c, err := ln.Accept()
-		if err == nil {
-			c.Close()
-		}
-		got <- err == nil
+		got <- measurePath(ctx, probePath{route: 5, exit: 2, endpoint: ln.Addr().String()}, false)
 	}()
-	results := measurePath(t.Context(), probePath{route: 5, exit: 2, endpoint: ln.Addr().String()}, false)
-	select {
-	case ok := <-got:
-		if !ok || results.Telegram != 0 || results.WebResults != nil || results.CheckedAt.IsZero() {
-			t.Fatal("unavailable cascade reported a response")
+	// Withhold all SOCKS replies until every DC has been requested. This
+	// catches sequential checks, duplicate addresses and direct fallbacks.
+	var conns []net.Conn
+	want := make(map[string]bool)
+	for dc := 1; dc <= 5; dc++ {
+		want[essentials.TelegramCoreAddresses[dc][0]] = true
+	}
+	for range 5 {
+		c, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("probe did not dial selected SOCKS listener")
+		defer c.Close()
+		c.SetDeadline(deadline)
+		var greeting [3]byte
+		if _, err := io.ReadFull(c, greeting[:]); err != nil || greeting != [3]byte{5, 1, 0} {
+			t.Fatalf("invalid SOCKS greeting %v: %v", greeting, err)
+		}
+		if _, err := c.Write([]byte{5, 0}); err != nil {
+			t.Fatal(err)
+		}
+		var req [10]byte
+		if _, err := io.ReadFull(c, req[:]); err != nil || [4]byte(req[:4]) != [4]byte{5, 1, 0, 1} || req[8] != 1 || req[9] != 187 {
+			t.Fatalf("invalid SOCKS CONNECT %v: %v", req, err)
+		}
+		addr := net.JoinHostPort(net.IP(req[4:8]).String(), "443")
+		if !want[addr] {
+			t.Fatalf("unexpected or repeated Telegram address %q", addr)
+		}
+		delete(want, addr)
+		conns = append(conns, c)
+	}
+	for _, c := range conns {
+		c.Close()
+	}
+	results := <-got
+	if results.Telegram != 0 || !slices.Equal(results.TelegramDCs, []int{0, 0, 0, 0, 0}) ||
+		results.WebResults != nil || results.CheckedAt.IsZero() {
+		t.Fatalf("unexpected cascade result: %+v", results)
+	}
+}
+
+func TestTelegramAvailabilityTracksEachDC(t *testing.T) {
+	base := ServiceResults{Telegram: 14, TelegramDCs: []int{9, 14, 11, 0, 7}}
+	same := ServiceResults{Telegram: 20, TelegramDCs: []int{1, 20, 2, 0, 80}}
+	changed := ServiceResults{Telegram: 14, TelegramDCs: []int{9, 14, 0, 11, 7}}
+	if base.availability() != same.availability() || base.availability() == changed.availability() {
+		t.Fatal("DC changes must be visible even when the number of replies is the same")
 	}
 }

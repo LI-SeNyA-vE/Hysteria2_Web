@@ -13,11 +13,14 @@ import (
 	"hysteria2-web/internal/models"
 )
 
+const telegramDCCount = 5
+
 // Times are milliseconds to a verified response. Zero means no valid reply.
 // Omitted fields indicate that the service was not tested.
 type ServiceResults struct {
-	CheckedAt time.Time `json:"checkedAt"`
-	Telegram  int       `json:"telegram"`
+	CheckedAt   time.Time `json:"checkedAt"`
+	Telegram    int       `json:"telegram"`              // DC2 for pre-v2.1.51 readers
+	TelegramDCs []int     `json:"telegramDCs,omitempty"` // DC1 through DC5, in order
 	*WebResults
 }
 
@@ -50,6 +53,16 @@ func (s ServiceResults) ForProxy(kind string, now time.Time) *ServiceResults {
 	valid := func(ms int) bool { return ms >= 0 && ms <= 10000 }
 	if age := now.Sub(s.CheckedAt); age > 3*time.Minute || age < -15*time.Second || !valid(s.Telegram) {
 		return nil
+	}
+	if dcs := s.TelegramDCs; dcs != nil {
+		if len(dcs) != telegramDCCount || dcs[1] != s.Telegram {
+			return nil
+		}
+		for _, ms := range dcs {
+			if !valid(ms) {
+				return nil
+			}
+		}
 	}
 	if w := s.WebResults; w != nil {
 		if !valid(w.YouTube) {
@@ -156,12 +169,27 @@ func (m *Manager) scheduleChecks(round int64, now time.Time, measure func(contex
 	}
 }
 
-func (s ServiceResults) availability() [7]bool {
-	if s.WebResults == nil || s.SiteResults == nil {
-		return [7]bool{s.Telegram > 0, s.WebResults != nil && s.YouTube > 0}
+type serviceAvailability struct {
+	telegram [telegramDCCount]bool
+	web      [6]bool
+}
+
+func (s ServiceResults) availability() serviceAvailability {
+	var a serviceAvailability
+	a.telegram[1] = s.Telegram > 0
+	if len(s.TelegramDCs) == telegramDCCount {
+		for i, ms := range s.TelegramDCs {
+			a.telegram[i] = ms > 0
+		}
 	}
-	return [7]bool{s.Telegram > 0, s.YouTube > 0, s.Lenta > 0, s.Rambler > 0,
-		s.ChatGPT > 0, s.Gemini > 0, s.GitHub > 0}
+	if s.WebResults != nil {
+		a.web[0] = s.YouTube > 0
+		if s.SiteResults != nil {
+			a.web[1], a.web[2] = s.Lenta > 0, s.Rambler > 0
+			a.web[3], a.web[4], a.web[5] = s.ChatGPT > 0, s.Gemini > 0, s.GitHub > 0
+		}
+	}
+	return a
 }
 
 func (s ServiceResults) logPath(path probePath) {
@@ -171,6 +199,13 @@ func (s ServiceResults) logPath(path probePath) {
 		}
 		return strconv.Itoa(ms) + "ms"
 	}
+	telegram := ""
+	for i, ms := range s.TelegramDCs {
+		telegram += " dc" + strconv.Itoa(i+1) + "=" + value(ms)
+	}
+	if telegram == "" {
+		telegram = " dc2=" + value(s.Telegram)
+	}
 	web := ""
 	if s.WebResults != nil {
 		web = " youtube=" + value(s.YouTube)
@@ -179,7 +214,7 @@ func (s ServiceResults) logPath(path probePath) {
 				" gemini=" + value(s.Gemini) + " github=" + value(s.GitHub)
 		}
 	}
-	log.Printf("proxy: route=%d exit=%d telegram=%s%s", path.route, path.exit, value(s.Telegram), web)
+	log.Printf("proxy: route=%d exit=%d telegram%s%s", path.route, path.exit, telegram, web)
 }
 
 func measurePath(parent context.Context, path probePath, web bool) ServiceResults {
@@ -189,9 +224,13 @@ func measurePath(parent context.Context, path probePath, web bool) ServiceResult
 	// never silently turn a failed check into a successful direct connection.
 	t := task{cfg: models.AppProxy{RouteID: path.route, ExitID: path.exit},
 		route: func(uint, uint) string { return path.endpoint }}
-	var results ServiceResults
+	results := ServiceResults{TelegramDCs: make([]int, telegramDCCount)}
 	var wg sync.WaitGroup
-	wg.Go(func() { results.Telegram = probeTelegram(ctx, t.dialPublic) })
+	// Each DC has its own connection. A silent DC cannot delay the others
+	// or extend the shared deadline for this route.
+	for i := range results.TelegramDCs {
+		wg.Go(func() { results.TelegramDCs[i] = probeTelegram(ctx, i+1, t.dialPublic) })
+	}
 	if web {
 		w := &WebResults{SiteResults: &SiteResults{}}
 		results.WebResults = w
@@ -203,16 +242,20 @@ func measurePath(parent context.Context, path probePath, web bool) ServiceResult
 		wg.Go(func() { w.GitHub = probeWeb(ctx, t.dialPublic, "github") })
 	}
 	wg.Wait()
+	results.Telegram = results.TelegramDCs[1]
 	results.CheckedAt = time.Now().UTC()
 	return results
 }
 
-func probeTelegram(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error)) int {
-	// Test the default Telegram DC. No customer secret or Telegram account
-	// is involved and this never emits a per-key activity event.
-	const dc = 2
+func probeTelegram(ctx context.Context, dc int, dial func(context.Context, string, string) (net.Conn, error)) int {
+	// No customer secret or Telegram account is involved. These checks do
+	// not generate per-key activity or consume the user's traffic budget.
+	addresses := essentials.TelegramCoreAddresses[dc]
+	if len(addresses) == 0 {
+		return 0
+	}
 	start := time.Now()
-	c, err := dial(ctx, "tcp", essentials.TelegramCoreAddresses[dc][0])
+	c, err := dial(ctx, "tcp", addresses[0])
 	if err != nil {
 		return 0
 	}
