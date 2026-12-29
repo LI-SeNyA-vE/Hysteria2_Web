@@ -108,7 +108,7 @@ func (m *Manager) buildServerYAML(outbound *outboundCfg) error {
 	}
 	// Загружаем активных пользователей
 	var users []models.User
-	_ = m.db.Where("is_active = ?", true).Find(&users).Error
+	_ = m.db.AllowedUsers().Find(&users).Error
 	userMap := make(map[string]string, len(users))
 	for _, u := range users {
 		userMap[u.Name] = u.Password

@@ -170,6 +170,40 @@ func TestServerSettingsAreIsolated(t *testing.T) {
 		got != wantMetadata || response.Body.Len() != 0 {
 		t.Fatalf("HEAD subscription = %d, metadata %q, body length %d", response.Code, got, response.Body.Len())
 	}
+	editURL := fmt.Sprintf("/api/users/%d", user.ID)
+	request(http.MethodPut, editURL, `{"trafficLimitGb":-1}`, true, 400)
+	request(http.MethodPut, editURL, `{"expireAt":"bad"}`, true, 400)
+	request(http.MethodPut, editURL, `{"trafficLimitGb":2.5,"expireAt":"2000-01-01T10:00:00+03:00"}`, true, 200)
+	allowed := func() bool {
+		var n int64
+		if err := d.AllowedUsers().Where("id=?", user.ID).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	}
+	if allowed() {
+		t.Fatal("expired user still allowed")
+	}
+	request(http.MethodPut, editURL, `{"expireAt":"2099-01-01T10:00:00Z"}`, true, 200)
+	if !allowed() {
+		t.Fatal("future expiry blocked access")
+	}
+	request(http.MethodPut, editURL, `{"expireAt":null}`, true, 200)
+	if !allowed() {
+		t.Fatal("failed to restore access")
+	}
+	renewed := request(http.MethodGet, route, "", false, 200)
+	if renewed.Body.String() != rec.Body.String() || renewed.Header().Get("Subscription-Userinfo") != "upload=0; download=2048; total=2684354560; expire=0" {
+		t.Fatal("subscription or usage changed")
+	}
+	request(http.MethodPut, editURL, `{"trafficLimitGb":0.000001}`, true, 200)
+	if allowed() {
+		t.Fatal("quota exceeded")
+	}
+	request(http.MethodPut, editURL, `{"trafficLimitGb":0}`, true, 200)
+	if !allowed() {
+		t.Fatal("failed to restore unlimited access")
+	}
 	for _, path := range []string{"/", "/subscriptions", "/api/subscriptions", "/api/hysteria/status"} {
 		response := httptest.NewRecorder()
 		public.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))

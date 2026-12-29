@@ -116,7 +116,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetStats(w http.ResponseWriter, r *http.Request) {
 	var total, active int64
 	s.db.Model(&models.User{}).Count(&total)
-	s.db.Model(&models.User{}).Where("is_active = ?", true).Count(&active)
+	s.db.AllowedUsers().Count(&active)
 
 	var trafficSum int64
 	s.db.Model(&models.User{}).Select("COALESCE(SUM(traffic_used_bytes), 0)").Scan(&trafficSum)

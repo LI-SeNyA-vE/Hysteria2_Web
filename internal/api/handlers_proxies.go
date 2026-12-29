@@ -199,8 +199,11 @@ func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
 			updates["auto_firewall"] = *in.AutoFirewall
 		case in.AutoFirewall == nil && in.Enabled != nil && in.Port == 0:
 			updates["enabled"] = *in.Enabled
-		case in.AutoFirewall == nil && in.Enabled == nil && (p.State == "busy" || !p.Enabled) && in.Port >= 1024 && in.Port <= 65535:
+		case in.Enabled == nil && (p.State == "busy" || !p.Enabled) && in.Port >= 1024 && in.Port <= 65535:
 			updates["port"] = in.Port
+			if in.AutoFirewall != nil {
+				updates["auto_firewall"] = *in.AutoFirewall
+			}
 		default:
 			writeErr(w, 400, "Проверьте параметры прокси")
 			return

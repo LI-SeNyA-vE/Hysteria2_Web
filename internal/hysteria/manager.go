@@ -110,7 +110,7 @@ func (m *Manager) Start() error {
 
 	if m.db != nil {
 		var count int64
-		m.db.Model(&models.User{}).Where("is_active = ?", true).Count(&count)
+		m.db.AllowedUsers().Count(&count)
 		if count == 0 {
 			return fmt.Errorf("нет активных пользователей — создайте хотя бы одного в разделе «Пользователи»")
 		}

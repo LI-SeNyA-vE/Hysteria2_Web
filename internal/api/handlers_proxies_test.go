@@ -77,8 +77,9 @@ func TestProxyLifecycle(t *testing.T) {
 	if len(beat("a")) != 0 {
 		t.Fatal("still enabled")
 	}
-	call("PATCH", path, `{"port":1089}`, 204)
-	call("PATCH", path, `{"autoFirewall":false}`, 204)
+	call("PATCH", path, `{"port":1088}`, 204)
+	call("PATCH", path, `{"autoFirewall":true}`, 204)
+	call("PATCH", path, `{"port":1089,"autoFirewall":false}`, 204)
 	call("PATCH", path, `{"enabled":true}`, 204)
 	if changed := beat("a"); len(changed) != 1 || changed[0].Port != 1089 || changed[0].AutoFirewall {
 		t.Fatal("manual mode or port lost")

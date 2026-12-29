@@ -191,7 +191,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 	case models.RoleNode1, models.RoleMainNode1:
 		// node1 / main_node1 принимают всех активных пользователей + каскадный клиент
 		var activeUsers []models.User
-		r.db.Where("is_active = ?", true).Find(&activeUsers)
+		r.db.AllowedUsers().Find(&activeUsers)
 		for _, u := range activeUsers {
 			users[u.Name] = u.Password
 		}
@@ -261,7 +261,7 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 
 	default:
 		var activeUsers []models.User
-		r.db.Where("is_active = ?", true).Find(&activeUsers)
+		r.db.AllowedUsers().Find(&activeUsers)
 		for _, u := range activeUsers {
 			users[u.Name] = u.Password
 		}

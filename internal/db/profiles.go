@@ -3,14 +3,28 @@ package db
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"gorm.io/gorm"
 
 	"hysteria2-web/internal/models"
 )
 
+// AllowedUsers is shared by direct logins, subscription routes and profile pairs.
+// Keep the administrator switch independent of temporary quota and expiry blocks.
+func (d *DB) AllowedUsers() *gorm.DB {
+	q := d.Model(&models.User{}).Where("is_active = ? AND (traffic_limit_bytes = 0 OR traffic_used_bytes < traffic_limit_bytes)", true)
+	now := time.Now().UTC()
+	if d.Dialector.Name() == "sqlite" {
+		return q.Where("(expire_at IS NULL OR julianday(expire_at) > julianday(?))", now.Format(time.RFC3339Nano))
+	}
+	return q.Where("(expire_at IS NULL OR expire_at > ?)", now)
+}
+
 // Only load credentials for enabled accounts on this entry.
 func (d *DB) ActivePairs(entry uint) ([]models.ProfilePair, error) {
 	var pairs []models.ProfilePair
-	err := d.Where("entry_id = ? AND user_id IN (?)", entry, d.Model(&models.User{}).Select("id").Where("is_active = ?", true)).Order("id").Find(&pairs).Error
+	err := d.Where("entry_id = ? AND user_id IN (?)", entry, d.AllowedUsers().Select("id")).Order("id").Find(&pairs).Error
 	return pairs, err
 }
 

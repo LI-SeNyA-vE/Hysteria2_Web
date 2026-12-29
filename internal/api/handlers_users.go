@@ -32,6 +32,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "неверный JSON")
 		return
 	}
+	if !validTrafficLimit(req.TrafficLimitGb) || (req.ExpireDays != nil && (*req.ExpireDays < 0 || *req.ExpireDays > 36500)) {
+		writeErr(w, 400, "Проверьте лимит трафика и срок действия")
+		return
+	}
 	if req.Name == "" {
 		writeErr(w, http.StatusBadRequest, "поле name обязательно")
 		return
@@ -46,7 +50,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		ServerID:          req.ServerID,
 	}
 	if req.ExpireDays != nil && *req.ExpireDays > 0 {
-		t := time.Now().Add(time.Duration(*req.ExpireDays) * 24 * time.Hour)
+		t := time.Now().UTC().Add(time.Duration(*req.ExpireDays) * 24 * time.Hour)
 		user.ExpireAt = &t
 	}
 
@@ -62,6 +66,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		_ = s.manager.ReloadConfig()
 	}
 	writeJSON(w, http.StatusCreated, toUserDTO(user))
+}
+
+func validTrafficLimit(gb float64) bool {
+	return gb == 0 || gb*GiB >= 1 && gb*GiB < 1<<63
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
@@ -83,29 +91,48 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fields := map[string]any{}
 	if req.Name != nil {
-		user.Name = *req.Name
-	}
-	if req.TrafficLimitGb != nil {
-		user.TrafficLimitBytes = int64(*req.TrafficLimitGb * GiB)
+		fields["name"] = *req.Name
 	}
 	if req.IsActive != nil {
-		user.IsActive = *req.IsActive
+		fields["is_active"] = *req.IsActive
 	}
-	if req.ExpireAt != nil {
-		t, err := time.Parse(time.RFC3339, *req.ExpireAt)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "неверный формат expireAt (RFC3339)")
+	if req.TrafficLimitGb != nil {
+		if !validTrafficLimit(*req.TrafficLimitGb) {
+			writeErr(w, 400, "Некорректный лимит трафика")
 			return
 		}
-		user.ExpireAt = &t
+		fields["traffic_limit_bytes"] = int64(*req.TrafficLimitGb * GiB)
 	}
-
-	if err := s.db.Save(&user).Error; err != nil {
-		writeErr(w, http.StatusInternalServerError, "ошибка сохранения")
+	if req.ExpireAt != nil {
+		var expiry *time.Time
+		if err := json.Unmarshal(req.ExpireAt, &expiry); err != nil || expiry != nil && (expiry.Year() < 1 || expiry.Year() > 9999) {
+			writeErr(w, 400, "Укажите дату и время в формате RFC3339 или null")
+			return
+		}
+		if expiry == nil {
+			fields["expire_at"] = nil
+		} else {
+			fields["expire_at"] = expiry.UTC()
+		}
+	}
+	// Never overwrite usage collected by a heartbeat while the editor is open.
+	if len(fields) == 0 {
+		writeErr(w, 400, "Нет параметров для изменения")
 		return
 	}
-	if s.manager != nil {
+	if err := s.db.Model(&models.User{}).Where("id = ?", id).Updates(fields).Error; err != nil {
+		writeErr(w, 500, "Ошибка сохранения")
+		return
+	}
+	user = models.User{}
+	if err := s.db.First(&user, id).Error; err != nil {
+		writeErr(w, 404, "Пользователь не найден")
+		return
+	}
+	// The existing sync loop only restarts Hysteria when the allowed logins change.
+	if s.manager != nil && (req.Name != nil || req.IsActive != nil) {
 		_ = s.manager.ReloadConfig()
 	}
 	writeJSON(w, http.StatusOK, toUserDTO(user))

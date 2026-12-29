@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"time"
 
 	"hysteria2-web/internal/models"
@@ -121,10 +122,10 @@ type createUserRequest struct {
 
 // updateUserRequest — частичное обновление (Partial<User>). Только не-nil поля применяются.
 type updateUserRequest struct {
-	Name           *string  `json:"name"`
-	TrafficLimitGb *float64 `json:"trafficLimitGb"`
-	IsActive       *bool    `json:"isActive"`
-	ExpireAt       *string  `json:"expireAt"`
+	Name           *string         `json:"name"`
+	TrafficLimitGb *float64        `json:"trafficLimitGb"`
+	IsActive       *bool           `json:"isActive"`
+	ExpireAt       json.RawMessage `json:"expireAt"`
 }
 
 // subscriptionDTO зеркалит Subscription.
