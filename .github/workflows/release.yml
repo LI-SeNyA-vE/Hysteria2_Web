@@ -2,115 +2,87 @@ name: Release
 
 on:
   push:
+    # Warm shared dependency caches on main. Path filters do not apply to tags.
+    branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - frontend/package-lock.json
+      - .github/workflows/release.yml
+      - scripts/check.sh
+      - scripts/package.sh
     tags:
-      - "v*"
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  frontend:
-    name: Build frontend
+  build:
+    name: Build Linux packages
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
-      - name: Cache Vite output
-        uses: actions/cache@v5
-        id: vite-cache
         with:
-          path: frontend/dist
-          key: vite-${{ hashFiles('frontend/src/**', 'frontend/index.html', 'frontend/vite.config.*', 'frontend/package-lock.json') }}
+          persist-credentials: false
 
-      - name: Set up Node.js
-        if: steps.vite-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Build frontend
-        if: steps.vite-cache.outputs.cache-hit != 'true'
-        run: cd frontend && npm ci && npm run build
-
-      - name: Upload frontend dist
-        uses: actions/upload-artifact@v5
-        with:
-          name: frontend-dist
-          path: frontend/dist
-          retention-days: 1
-
-  build:
-    name: Build binary
-    runs-on: ubuntu-latest
-    needs: frontend
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Download frontend dist
-        uses: actions/download-artifact@v5
-        with:
-          name: frontend-dist
-          path: frontend/dist
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: "1.26"
-          cache: true
-
-      - name: Build binary
+      - name: Build and verify both architectures
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: |
-          go build \
-            -ldflags="-s -w -X hysteria2-web/internal/version.Version=${{ github.ref_name }}" \
-            -o panel-${{ matrix.goos }}-${{ matrix.goarch }} \
-            ./cmd/panel
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: bash scripts/package.sh "$VERSION" "$RUNNER_TEMP/packages"
 
-      - name: Upload artifact
+      - name: Pass verified packages to the publisher
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v5
         with:
-          name: panel-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: panel-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: panel-release
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
 
   release:
     name: Create GitHub release
     runs-on: ubuntu-latest
     needs: build
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v5
         with:
+          name: panel-release
           path: dist
-          merge-multiple: true
 
-      - name: Generate checksums
+      - name: Recheck downloaded assets
         working-directory: dist
         run: |
-          for binary in panel-linux-amd64 panel-linux-arm64; do
-            sha256sum "$binary" > "$binary.sha256"
-          done
+          sha256sum -c panel-linux-amd64.sha256 panel-linux-arm64.sha256
+          bash -n install.sh
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
-            dist/panel-*
-            install.sh
+            dist/panel-linux-amd64
+            dist/panel-linux-arm64
+            dist/panel-linux-amd64.sha256
+            dist/panel-linux-arm64.sha256
+            dist/install.sh
           generate_release_notes: true
           body: |
             ## Установка
