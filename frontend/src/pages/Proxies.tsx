@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cable, Plus, Send, Trash2 } from 'lucide-react'
+import { Cable, ChevronRight, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Settings2, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { ApiError } from '@/api/client'
 import { createProxy, getAccess, getProxies, updateProxy, type Protocol, type ProxyInfo } from '@/api/proxies'
 import { getServers } from '@/api/servers'
 import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
+import { Select } from '@/components/ui/select'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { copyToClipboard, formatBytes } from '@/lib/utils'
@@ -29,17 +33,23 @@ function PortStatus({ proxy: p, main }: { proxy: ProxyInfo, main: boolean }) {
   const fresh = p.checked && Date.now() - Date.parse(p.checked) < 150000
   const from = main ? 'с ноды' : 'с Main'
   const state = p.autoFirewall ? (firewallStates[p.firewall ?? ''] ?? 'Обновите агент для автонастройки') : 'Ручная настройка порта'
-  return <div className="text-sm text-sub mt-1">
+  return <div className="text-xs text-sub mt-1 min-w-32">
     <span>{state} · </span>
-    {fresh ? <span title={new Date(p.checked!).toLocaleString('ru')} className={p.reachable ? 'text-emerald-400' : 'text-amber-300'}>
+    {fresh ? <span title={new Date(p.checked!).toLocaleString('ru')} className={p.reachable ? 'text-success' : 'text-warning'}>
       {p.reachable ? 'TCP доступен ' : 'TCP недоступен '}{from}
     </span> : <span>Нет свежей проверки {from}</span>}
-    {fresh && !p.reachable && <p className="text-amber-300">Проверьте входящий TCP {p.port} у хостинга и ограничения по IP.</p>}
+    {fresh && !p.reachable && <p className="text-warning">Проверьте входящий TCP {p.port} у хостинга и ограничения по IP.</p>}
   </div>
 }
 
 const label = (s: Server) => s.displayName || (s.name === 'main' ? 'Main' : s.name)
-const selectStyle = 'block w-full mt-2 rounded-xl bg-[#24242d] p-3 text-text border border-white/10'
+
+const choices = [
+  { kind: 'mtproto', icon: Send, name: 'Telegram', detail: 'MTProto · подключение по ссылке или QR-коду' },
+  { kind: 'socks5', icon: Cable, name: 'SOCKS5', detail: 'Для приложений с поддержкой SOCKS5 по TCP' },
+  { kind: 'https', icon: Lock, name: 'HTTPS', detail: 'Защищённое подключение через домен Main' },
+  { kind: 'http', icon: Globe, name: 'HTTP', detail: 'Для приложений без поддержки HTTPS-прокси' },
+] as const
 
 export function Proxies() {
   const qc = useQueryClient()
@@ -47,77 +57,160 @@ export function Proxies() {
   const nodes = useQuery({ queryKey: ['servers'], queryFn: getServers, refetchInterval: 30000 })
   const list = useQuery({ queryKey: ['proxies'], queryFn: getProxies, refetchInterval: 5000 })
   const action = useMutation({ mutationFn: updateProxy, onSuccess: refresh })
-  const [creating, setCreating] = useState(false)
-  const [access, setAccess] = useState<number>()
+  const [creating, setCreating] = useState<Protocol>()
+  const [search, setSearch] = useState('')
+  const [dialog, setDialog] = useState<{ id: number, mode: 'access' | 'settings' | 'delete' }>()
+  const close = () => setDialog(undefined)
   const servers = nodes.data ?? []
-  return <div className="min-h-screen">
-    <div className="flex items-center justify-between gap-4 flex-wrap">
-      <h1 className="text-2xl font-semibold">Прокси</h1>
-      <Button disabled={!servers.length} onClick={() => setCreating(true)}><Plus size={16}/>Создать прокси</Button>
+  const byId = new Map(servers.map(s => [s.id, s]))
+  const items = list.data ?? []
+  const selected = items.find(p => p.id === dialog?.id)
+  const term = search.trim().toLowerCase()
+  const filtered = items.filter(p => {
+    const node = byId.get(p.serverId)
+    return [p.name, p.host, p.port, protocols[p.kind], node && label(node)].join(' ').toLowerCase().includes(term)
+  })
+  return <div className="min-h-screen px-5 py-7 md:px-12 md:py-10">
+    <div className="flex items-center justify-between gap-4 flex-wrap mb-7">
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-text">Прокси</h1>
+        <p className="mt-1.5 text-[13px] text-sub">Приложения выходят в интернет напрямую через выбранный сервер.</p>
+      </div>
+      <Button disabled={!servers.length} onClick={() => setCreating('mtproto')}><Plus size={16}/>Создать прокси</Button>
     </div>
-    <p className="mt-2 mb-7 text-sub">Приложение подключается к выбранному серверу и выходит через него напрямую.</p>
-    {[nodes.error, list.error, action.error].map((e, i) => e && <p role="alert" key={i} className="text-red-400">{e.message}</p>)}
-    {list.isPending && <p>Загрузка…</p>}
-    {list.data?.length === 0 && <div className="text-center rounded-2xl border border-white/10 py-16 px-6">
-      <Cable className="mx-auto mb-4 text-sub" size={32}/>
-      <h2 className="text-lg font-medium">Создайте первый прокси</h2>
-      <p className="mt-2 text-sub">Для Telegram получите ссылку и QR-код. Для других приложений выберите SOCKS5, HTTP или HTTPS.</p>
-    </div>}
-    <div className="divide-y divide-white/10 rounded-2xl bg-white/[0.03]">
-      {list.data?.map(p => {
-        const node = servers.find(n => n.id === p.serverId)
-        const Icon = p.kind === 'mtproto' ? Send : Cable
-        return <section className="p-5 flex flex-wrap items-center gap-5" key={p.id}>
-          <div className="grow min-w-0">
-            <div className="flex items-center gap-2 flex-wrap"><Icon size={16}/><strong className="break-all">{p.name}</strong>
-              <span className={p.state === 'running' ? 'text-emerald-400 text-sm' : 'text-amber-300 text-sm'}>{states[p.state] ?? p.state}</span>
-            </div>
-            <p className="text-sub mt-2 text-sm break-all">{protocols[p.kind]} · {node && label(node)} · {p.host || '—'} · TCP {p.port}</p>
-            <p className="text-sub mt-1 text-sm">{formatBytes(p.used / 2 ** 30)} / {p.limit ? formatBytes(p.limit / 2 ** 30) : '∞'} · {p.expires ? 'До ' + new Date(p.expires).toLocaleString('ru') : 'Бессрочно'}</p>
-            {p.state === 'running' && <PortStatus proxy={p} main={node?.name === 'main'}/>}
-            <label className="mt-2 flex gap-2 items-center text-sm text-sub">
-              <input type="checkbox" className="accent-violet-500" checked={p.autoFirewall} disabled={action.isPending}
-                onChange={e => {
-                  const autoFirewall = e.target.checked
-                  if (confirm(autoFirewall ? 'Разрешить входящие подключения к TCP ' + p.port + ' для всех IP при запуске прокси?' : 'Убрать правило панели и перейти на ручное управление? Доступ к прокси может прерваться.'))
-                    action.mutate({ id: p.id, change: { autoFirewall } })
-                }}/>
-              Настраивать фаервол автоматически
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {(!p.enabled || p.state === 'busy') && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => {
-              const value = prompt('Новый TCP-порт от 1024 до 65535. Понадобится обновить настройки в приложении.', String(p.alternative || p.port))
-              if (!value) return
-              const port = Number(value)
-              if (!Number.isInteger(port) || port < 1024 || port > 65535) return alert('Допустимые порты от 1024 до 65535')
-              action.mutate({ id: p.id, change: { port } })
-            }}>Изменить порт</Button>}
-            {p.state === 'busy' && !!p.alternative && <Button size="sm" disabled={action.isPending} onClick={() => action.mutate({ id: p.id, change: { port: p.alternative! } })}>Выбрать {p.alternative}</Button>}
-            <Button size="sm" disabled={p.state !== 'running'} onClick={() => setAccess(p.id)}>Подключить</Button>
-            {!['expired', 'limit'].includes(p.state) && <Button size="sm" variant="outline" disabled={action.isPending} onClick={() => action.mutate({ id: p.id, change: { enabled: !p.enabled } })}>{p.enabled ? 'Отключить' : 'Включить'}</Button>}
-            <Button size="sm" variant="ghost" aria-label={'Удалить ' + p.name} disabled={action.isPending} onClick={() => {
-              if (confirm('Удалить прокси «' + p.name + '»? Доступ прекратится при синхронизации.')) action.mutate({ id: p.id })
-            }}><Trash2 size={16}/></Button>
-          </div>
-        </section>
-      })}
+    {[nodes.error, list.error, action.error].map((e, i) => e && <p role="alert" key={i} className="mb-4 text-danger">{e.message}</p>)}
+    {list.isPending && <p className="text-sub">Загрузка…</p>}
+    {list.data && !items.length && <Card className="overflow-hidden">
+      <CardHeader><CardTitle>Выберите тип подключения</CardTitle></CardHeader>
+      {choices.map(({ kind, icon: Icon, name, detail }) =>
+        <button key={kind} disabled={!servers.length} onClick={() => setCreating(kind)}
+          className="flex items-center gap-4 px-7 py-5 border-t border-white/[.06] w-full text-left hover:bg-white/[.035] transition-colors disabled:opacity-50">
+          <span className="grid place-items-center rounded-xl bg-[#7c6ff7]/10 text-[#a69efa] size-10 shrink-0"><Icon size={19}/></span>
+          <span className="grow">
+            <span className="block font-medium text-text">{name}</span>
+            <span className="block mt-1 text-[13px] text-sub">{detail}</span>
+          </span>
+          <ChevronRight className="text-sub shrink-0" size={17}/>
+        </button>)}
+    </Card>}
+    {!!items.length && <>
+      <div className="relative mb-5 max-w-[300px]">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-dim pointer-events-none"/>
+        <Input aria-label="Поиск прокси" placeholder="Название, сервер, порт или тип" value={search} onChange={e => setSearch(e.target.value)} className="pl-9"/>
+      </div>
+      <Card className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead><tr className="text-xs text-sub uppercase tracking-[.07em]">
+            {['Прокси', 'Сервер', 'Трафик и срок', 'Статус', ''].map(h =>
+              <th key={h} className="px-4 first:pl-7 py-4 font-semibold">{h || <span className="sr-only">Действия</span>}</th>)}
+          </tr></thead>
+          <tbody>
+            {!filtered.length && <tr><td colSpan={5} className="text-center p-10 text-sub">Ничего не найдено</td></tr>}
+            {filtered.map(p => {
+              const node = byId.get(p.serverId)
+              const running = p.state === 'running'
+              const blocked = ['expired', 'limit'].includes(p.state)
+              return <tr key={p.id} className="border-t border-white/[.06] hover:bg-white/[.025] transition-colors">
+                <td className="pl-7 pr-4 py-5 min-w-36 max-w-60 [overflow-wrap:anywhere]">
+                  <div className="font-medium">{p.name}</div>
+                  <div className="mt-1 text-xs text-sub">{protocols[p.kind]}</div>
+                </td>
+                <td className="px-4 py-5 min-w-36 max-w-60 [overflow-wrap:anywhere]">
+                  {node ? label(node) : '—'}
+                  <div className="mt-1 text-xs text-sub">{p.host || '—'} · TCP {p.port}</div>
+                </td>
+                <td className="px-4 py-5 whitespace-nowrap text-[13px]">
+                  {formatBytes(p.used / 2 ** 30)} <span className="text-dim">/</span> {p.limit ? formatBytes(p.limit / 2 ** 30) : '∞'}
+                  <div className="mt-1 text-xs text-sub">{p.expires ? 'До ' + new Date(p.expires).toLocaleString('ru', {dateStyle:'short',timeStyle:'short'}) : 'Бессрочно'}</div>
+                </td>
+                <td className="px-4 py-5">
+                  <Badge dot variant={running ? 'success' : p.state === 'disabled' ? 'muted' : p.state === 'pending' ? 'warning' : 'danger'}>{states[p.state] ?? p.state}</Badge>
+                  {running && <PortStatus proxy={p} main={node?.name === 'main'}/>}
+                </td>
+                <td className="pl-2 pr-6 py-5">
+                  <div className="flex items-center justify-end">
+                    <Switch className="mr-3 shrink-0" label={'Включить ' + p.name} checked={p.enabled} disabled={blocked || action.isPending}
+                      onCheckedChange={enabled => action.mutate({ id: p.id, change: { enabled } })}/>
+                    <Button variant="ghost" size="icon" title="Подключить" aria-label={'Подключить ' + p.name} disabled={!running} onClick={() => setDialog({id:p.id, mode:'access'})}>
+                      {p.kind === 'mtproto' ? <QrCode size={16}/> : <KeyRound size={16}/>}
+                    </Button>
+                    <Button variant="ghost" size="icon" title="Порт и фаервол" aria-label={'Настроить ' + p.name} onClick={() => setDialog({id:p.id, mode:'settings'})}><Settings2 size={16}/></Button>
+                    <Button variant="ghost" size="icon" title="Удалить" className="hover:!text-danger" aria-label={'Удалить ' + p.name} onClick={() => setDialog({id:p.id, mode:'delete'})}><Trash2 size={16}/></Button>
+                  </div>
+                </td>
+              </tr>
+            })}
+          </tbody>
+        </table>
+      </Card>
+      <p className="text-[13px] text-sub mt-4">Запуск на ноде занимает до минуты. При потере связи доступ отключается через 90 секунд.</p>
+    </>}
+    {creating && <Create initial={creating} servers={servers} close={() => setCreating(undefined)} saved={refresh}/>}
+    {selected && dialog?.mode === 'access' && <Access id={selected.id} close={close}/>}
+    {selected && dialog?.mode === 'settings' && <Settings proxy={selected} close={close} refresh={refresh}/>}
+    {selected && dialog?.mode === 'delete' && <Dialog open title={'Удалить прокси «' + selected.name + '»?'} onClose={close}>
+      <p className="text-sm text-sub">После синхронизации все устройства потеряют доступ к этому прокси.</p>
+      {action.error && <p role="alert" className="text-danger">{action.error.message}</p>}
+      <div className="mt-6 flex justify-end gap-3">
+        <Button variant="outline" onClick={close}>Отмена</Button>
+        <Button variant="danger" loading={action.isPending} onClick={() => action.mutate({id:selected.id}, {onSuccess:close})}>Удалить</Button>
+      </div>
+    </Dialog>}
+  </div>
+}
+
+function Settings({ proxy: p, close, refresh }: { proxy: ProxyInfo, close: () => void, refresh: () => Promise<void> }) {
+  const [port, setPort] = useState(String(p.port))
+  const [auto, setAuto] = useState(p.autoFirewall)
+  const edit = !p.enabled || p.state === 'busy'
+  const changePort = edit && Number(port) !== p.port
+  const save = useMutation({
+    mutationFn: () => updateProxy({
+      id: p.id,
+      change: changePort
+        ? { port: Number(port), autoFirewall: auto !== p.autoFirewall ? auto : undefined }
+        : { autoFirewall: auto },
+    }),
+    onSettled: refresh,
+    onSuccess: close,
+  })
+  const alternative = (save.error instanceof ApiError && save.error.suggestedPort) || p.alternative
+  return <Dialog open title="Порт и фаервол" description={p.name} onClose={close}>
+    <form className="grid gap-5 text-sm text-sub" onSubmit={e => { e.preventDefault(); save.mutate() }}>
+      <Input id="port" label="Порт TCP" type="number" disabled={!edit} min={1024} max={65535} required value={edit ? port : p.port}
+        hint={edit ? 'После смены порта обновите настройки приложения.' : 'Чтобы изменить порт, отключите прокси.'}
+        onChange={e => setPort(e.target.value)}/>
+      {edit && !!alternative && <Button variant="outline" type="button" onClick={() => setPort(String(alternative))}>Выбрать порт {alternative}</Button>}
+      <Firewall auto={auto} change={setAuto}/>
+      {save.error && <p role="alert" className="text-danger">{save.error.message}</p>}
+      <div className="flex justify-end gap-3">
+        <Button type="button" variant="outline" onClick={close}>Отмена</Button>
+        <Button type="submit" disabled={save.isPending || (!changePort && auto === p.autoFirewall)}>Сохранить</Button>
+      </div>
+    </form>
+  </Dialog>
+}
+
+function Firewall({ auto, change }: { auto: boolean, change: (value: boolean) => void }) {
+  return <div className="border-y border-white/[.07] py-4">
+    <div className="flex items-center justify-between gap-4 text-text">
+      Настраивать фаервол автоматически
+      <Switch label="Настраивать фаервол автоматически" checked={auto} onCheckedChange={change} className="shrink-0"/>
     </div>
-    {!!list.data?.length && <p className="text-sm text-sub mt-4">Удалённая нода применяет изменения при следующей синхронизации. Подтверждение запуска может занять до минуты. При потере связи доступ отключается через 90 секунд.</p>}
-    {creating && <Create servers={servers} close={() => setCreating(false)} saved={refresh}/>}
-    {access && <Access id={access} close={() => setAccess(undefined)}/>}
+    <p className="mt-2 text-[13px]">{auto ? 'Панель откроет TCP-порт для всех IP в активном UFW или firewalld и удалит своё правило при остановке. Ограничения хостинга сохраняются.' : 'Панель уберёт своё правило. Для доступа потребуется открыть порт вручную.'}</p>
   </div>
 }
 
 function Warning({ kind }: { kind: Protocol }) {
   if (kind !== 'http' && kind !== 'socks5') return null
-  return <p className="text-sm text-amber-300">Логин и пароль передаются без шифрования. В недоверенной сети используйте HTTPS или MTProto для Telegram.</p>
+  return <p className="text-sm text-warning">Логин и пароль передаются без шифрования. В недоверенной сети используйте HTTPS или MTProto для Telegram.</p>
 }
 
-function Create({ servers, close, saved }: { servers: Server[], close: () => void, saved: () => void }) {
-  const [kind, setKind] = useState<Protocol>('mtproto')
-  const [port, setPort] = useState(String(ports.mtproto))
-  const [id, setId] = useState(servers.find(s => s.supportsProxies)?.id)
+function Create({ initial, servers, close, saved }: { initial: Protocol, servers: Server[], close: () => void, saved: () => void }) {
+  const [kind, setKind] = useState<Protocol>(initial)
+  const [port, setPort] = useState(String(ports[initial]))
+  const [autoFirewall, setAutoFirewall] = useState(true)
+  const [id, setId] = useState(servers.find(s => s.supportsProxies && (initial !== 'https' || s.name === 'main'))?.id)
   const node = servers.find(s => s.id === id)
   const create = useMutation({ mutationFn: createProxy, onSuccess: () => { saved(); close() } })
   const suggestion = create.error instanceof ApiError && create.error.suggestedPort
@@ -125,32 +218,28 @@ function Create({ servers, close, saved }: { servers: Server[], close: () => voi
     <form className="grid gap-4 text-sm text-sub" onSubmit={e => {
       e.preventDefault()
       const data = new FormData(e.currentTarget)
-      if (node) create.mutate({ name: String(data.get('name')), kind, autoFirewall: data.has('autoFirewall'), serverId: node.id, port: Number(port), days: Number(data.get('days')), limitGB: Number(data.get('limit')) })
+      if (node) create.mutate({ name: String(data.get('name')), kind, autoFirewall, serverId: node.id, port: Number(port), days: Number(data.get('days')), limitGB: Number(data.get('limit')) })
     }}>
-      <label>Название<Input className="mt-2" required name="name" maxLength={80} placeholder="Например, Telegram для семьи"/></label>
-      <label>Тип прокси<select className={selectStyle} value={kind} onChange={e => {
+      <Input label="Название" id="name" required name="name" maxLength={80} placeholder="Например, Telegram для семьи"/>
+      <Select label="Тип прокси" id="protocol" value={kind} onChange={e => {
         const k = e.target.value as Protocol
         setKind(k); setPort(String(ports[k])); create.reset()
         if (k === 'https') setId(servers.find(s => s.name === 'main')?.id)
-      }}>{Object.entries(protocols).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      }}>{Object.entries(protocols).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
       <Warning kind={kind}/>
       {kind === 'https' && <p>Для HTTPS нужен доверенный сертификат на домен Main и поддержка HTTPS-прокси в приложении.</p>}
-      <label>Сервер<select required className={selectStyle} value={id ?? ''} onChange={e => { setId(Number(e.target.value)); create.reset() }}>
+      <Select id="server" label="Сервер" required value={id ?? ''} onChange={e => { setId(Number(e.target.value)); create.reset() }}>
         <option disabled value="">Выберите сервер</option>
         {servers.filter(s => kind !== 'https' || s.name === 'main').map(s => <option key={s.id} value={s.id} disabled={!s.supportsProxies}>{label(s)} · {s.publicIp}{!s.supportsProxies && ' · обновите агент'}</option>)}
-      </select></label>
-      <label>Порт TCP<Input type="number" className="mt-2" required min={1024} max={65535} value={port} onChange={e => { setPort(e.target.value); create.reset() }}/></label>
-      <label className="flex items-center gap-2 text-text">
-        <input type="checkbox" className="accent-violet-500" name="autoFirewall" defaultChecked/>
-        Настраивать фаервол автоматически
-      </label>
-      <p>Панель разрешит TCP-порт для всех IP в активном UFW или firewalld и уберёт своё правило при остановке. Ограничения сервера и хостинга сохраняются.</p>
+      </Select>
+      <Input label="Порт TCP" id="port" type="number" required min={1024} max={65535} value={port} onChange={e => { setPort(e.target.value); create.reset() }}/>
+      <Firewall auto={autoFirewall} change={setAutoFirewall}/>
       <div className="grid grid-cols-2 gap-3">
-        <label>Срок, дней<Input type="number" name="days" className="mt-2" min="0" max="3650" defaultValue="0"/></label>
-        <label>Трафик, ГиБ<Input type="number" name="limit" className="mt-2" min="0" max="1000000" defaultValue="0"/></label>
+        <Input label="Срок, дней" id="days" type="number" name="days" min="0" max="3650" defaultValue="0"/>
+        <Input label="Трафик, ГиБ" id="limit" type="number" name="limit" min="0" max="1000000" defaultValue="0"/>
       </div>
       <p>0 — без ограничения. Лимит общий для всех устройств.</p>
-      {create.error && <p role="alert" className="text-red-400">{create.error.message}</p>}
+      {create.error && <p role="alert" className="text-danger">{create.error.message}</p>}
       {suggestion && <Button type="button" variant="outline" onClick={() => { setPort(String(suggestion)); create.reset() }}>Выбрать порт {suggestion}</Button>}
       <Button type="submit" disabled={!node?.supportsProxies || create.isPending}>Создать прокси</Button>
     </form>
@@ -177,7 +266,7 @@ function Access({ id, close }: { id: number, close: () => void }) {
             <span className="block text-sub">{name}</span><code className="break-all">{value}</code>
           </button>)}
       </>}
-      <p role="status" className="text-emerald-400">{status}</p>
+      <p role="status" className="text-success">{status}</p>
       <p className="text-sub">Передавайте доступ только доверенным людям.</p>
     </div>}
   </Dialog>

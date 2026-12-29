@@ -24,5 +24,5 @@ export const getAccess = (id: number) =>
   apiFetch<ProxyInfo & { login: string, secret: string }>(`/proxies/${id}/access`, { cache: 'no-store' })
 export const createProxy = (data: Pick<ProxyInfo, 'name' | 'serverId' | 'kind' | 'port' | 'autoFirewall'> & { days: number, limitGB: number }) =>
   apiFetch<{ id: number }>('/proxies', { method: 'POST', body: JSON.stringify(data) })
-export const updateProxy = ({ id, change }: { id: number, change?: { enabled: boolean } | { port: number } | { autoFirewall: boolean } }) =>
+export const updateProxy = ({ id, change }: { id: number, change?: { enabled: boolean } | { port: number, autoFirewall?: boolean } | { autoFirewall: boolean } }) =>
   apiFetch<void>(`/proxies/${id}`, { method: change ? 'PATCH' : 'DELETE', body: JSON.stringify(change) })

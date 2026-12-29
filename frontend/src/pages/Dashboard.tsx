@@ -2,19 +2,18 @@ import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Activity, Users, HardDrive, Clock, Play, Square, Download, RefreshCw, ArrowUpCircle, ExternalLink } from 'lucide-react'
 import { DomainSettingsCard } from '@/components/DomainSettingsCard'
-import { getStats } from '@/api/servers'
+import { getServers, getStats } from '@/api/servers'
 import { startHysteria, stopHysteria, installHysteria, reloadConfig } from '@/api/hysteria'
 import { checkUpdate, applyUpdate } from '@/api/update'
 import { StatCard } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import { formatBytes } from '@/lib/utils'
 import type { DashboardStats } from '@/types'
 
 const PLACEHOLDER: DashboardStats = {
   totalUsers: 0, activeUsers: 0, totalTrafficGb: 0, uptime: '—',
-  hysteria: { installed: false, running: false, version: 'v2.6.1', port: 443 },
+  hysteria: { installed: false, running: false, version: '', port: 0 },
 }
 
 const CARD_STYLE = {
@@ -60,7 +59,9 @@ export function Dashboard() {
     }, 5000),
   })
 
-  const hyError = startMut.error?.message || reloadMut.error?.message || installMut.error?.message
+  const { data: servers } = useQuery({ queryKey: ['servers'], queryFn: getServers })
+  const main = servers?.find(s => s.role === 'main_node1')
+  const hyError = stopMut.error?.message || startMut.error?.message || reloadMut.error?.message || installMut.error?.message
 
   const hy = data.hysteria
 
@@ -146,13 +147,13 @@ export function Dashboard() {
         <StatCard
           label="Пользователей"
           value={data.totalUsers}
-          sub={`${data.activeUsers} активных`}
+          sub="всего учётных записей"
           icon={<Users className="w-4 h-4" strokeWidth={1.5} />}
         />
         <StatCard
-          label="Активных"
+          label="С доступом к VPN"
           value={data.activeUsers}
-          sub={data.totalUsers > 0 ? `из ${data.totalUsers}` : '—'}
+          sub="с учётом срока и лимита"
           icon={<Activity className="w-4 h-4" strokeWidth={1.5} />}
         />
         <StatCard
@@ -171,12 +172,12 @@ export function Dashboard() {
 
       <DomainSettingsCard />
 
-      {/* Hysteria2 */}
+      {main && data !== PLACEHOLDER && (
       <div className="rounded-2xl" style={{ ...CARD_STYLE, marginBottom: 20 }}>
-        <div className="px-7 py-5 flex items-center justify-between"
+        <div className="px-7 py-5 flex flex-wrap gap-3 items-center justify-between"
           style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
           <div className="flex items-center gap-4">
-            <span className="text-[15px] font-medium text-text">Hysteria2</span>
+            <span className="text-[15px] font-medium text-text">VPN на Main</span>
             <Badge dot variant={hy.running ? 'success' : hy.installed ? 'warning' : 'muted'}>
               {hy.running ? 'Работает' : hy.installed ? 'Остановлен' : 'Не установлен'}
             </Badge>
@@ -198,7 +199,7 @@ export function Dashboard() {
               <>
                 {hy.running ? (
                   <Button size="sm" variant="outline" loading={stopMut.isPending} onClick={() => stopMut.mutate()}>
-                    <Square className="w-3 h-3" /> Стоп
+                    <Square className="w-3 h-3" /> Остановить VPN
                   </Button>
                 ) : (
                   <Button size="sm" loading={startMut.isPending} onClick={() => startMut.mutate()}>
@@ -206,7 +207,7 @@ export function Dashboard() {
                   </Button>
                 )}
                 <Button size="sm" variant="outline" loading={reloadMut.isPending} onClick={() => reloadMut.mutate()}>
-                  <RefreshCw className="w-3 h-3" /> Перезагрузить
+                  <RefreshCw className="w-3 h-3" /> Перезапустить VPN
                 </Button>
               </>
             )}
@@ -215,8 +216,9 @@ export function Dashboard() {
 
         <div className="px-7 py-6">
           <div className="flex items-center gap-8 text-[14px] text-dim">
-            <span>Версия <span className="text-sub font-medium">{hy.version}</span></span>
-            <span>Порт <span className="text-sub font-medium">:{hy.port}</span></span>
+            <span>Hysteria2 <span className="text-sub font-medium">{hy.version || '—'}</span></span>
+            <span>UDP <span className="text-sub font-medium">{hy.port || '—'}</span></span>
+            <span>{main.publicIp}</span>
           </div>
 
           {hyError && (
@@ -228,17 +230,9 @@ export function Dashboard() {
             </div>
           )}
 
-          {data.totalUsers > 0 && (
-            <div style={{ marginTop: 20 }}>
-              <div className="flex justify-between text-[13px] text-dim" style={{ marginBottom: 8 }}>
-                <span>Активность</span>
-                <span>{data.activeUsers} / {data.totalUsers}</span>
-              </div>
-              <Progress value={data.totalUsers > 0 ? (data.activeUsers / data.totalUsers) * 100 : 0} />
-            </div>
-          )}
         </div>
       </div>
+      )}
 
       {/* Подсказка для пустого состояния */}
       {data.totalUsers === 0 && (

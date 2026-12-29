@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2, QrCode, Copy, Check, Users as UsersIcon, Search } from 'lucide-react'
+import { Plus, Pencil, Trash2, QrCode, Copy, Check, Users as UsersIcon, Search } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { getUsers, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
+import { getUsers, updateUser, createUser, deleteUser, toggleUser, getUserConnection } from '@/api/users'
 import { getServers } from '@/api/servers'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Progress } from '@/components/ui/progress'
 import { Dialog } from '@/components/ui/dialog'
-import { formatBytes, formatExpiry, copyToClipboard } from '@/lib/utils'
+import { formatBytes, copyToClipboard } from '@/lib/utils'
 import type { CreateUserRequest, Server, User } from '@/types'
 
 const TABLE_BOX = {
@@ -23,6 +23,7 @@ export function Users() {
   const qc = useQueryClient()
   const [search, setSearch]         = useState('')
   const [createOpen, setCreateOpen] = useState(false)
+  const [editing, setEditing] = useState<User | null>(null)
   const [qrUser, setQrUser]         = useState<User | null>(null)
   const [copiedId, setCopiedId]     = useState<number | null>(null)
   const [uriCopied, setUriCopied]   = useState(false)
@@ -146,7 +147,7 @@ export function Users() {
                 const server = assignedServer(user)
                 const pct = user.trafficLimitGb > 0
                   ? (user.trafficUsedGb / user.trafficLimitGb) * 100 : 0
-                const expiry = formatExpiry(user.expireAt)
+                const expiry = user.expireAt ? new Date(user.expireAt) : null
                 const isLast = idx === filtered.length - 1
 
                 return (
@@ -176,15 +177,17 @@ export function Users() {
                         {user.trafficLimitGb === 0 ? '∞' : formatBytes(user.trafficLimitGb)}
                       </div>
                       <Progress value={pct} />
+                      {pct >= 100 && <Badge variant="danger">Лимит исчерпан</Badge>}
                     </td>
                     <td className="px-5 py-5">
-                      {expiry.expired
-                        ? <Badge variant="danger">Истёк</Badge>
-                        : <span className="text-[14px] text-dim">{expiry.label}</span>
-                      }
+                      {expiry && expiry.getTime() <= Date.now() && <Badge variant="danger">Истёк</Badge>}
+                      <div className="text-[13px] text-sub">
+                        {expiry ? expiry.toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' }) : 'Бессрочно'}
+                      </div>
                     </td>
                     <td className="px-5 py-5">
                       <Switch
+                        label={'Включить доступ для ' + user.name}
                         checked={user.isActive}
                         onCheckedChange={active => toggleMut.mutate({ id: user.id, active })}
                       />
@@ -194,6 +197,9 @@ export function Users() {
                       style={{ paddingLeft: 8, paddingRight: 24, borderRadius: isLast ? '0 0 16px 0' : undefined }}
                     >
                       <div className="flex items-center gap-0.5 justify-end">
+                        <Button variant="ghost" size="icon" title="Изменить лимит и срок" aria-label={'Изменить доступ для ' + user.name} onClick={() => setEditing(user)}>
+                          <Pencil size={16} />
+                        </Button>
                         <Button variant="ghost" size="icon" disabled={copyMut.isPending} onClick={() => copyMut.mutate(user.id)}>
                           {copiedId === user.id
                             ? <Check className="w-4 h-4 text-success" />
@@ -221,6 +227,7 @@ export function Users() {
       </div>
 
       {copyMut.isError && <p role="alert" className="mt-4 text-[13px] text-danger">{copyMut.error.message}</p>}
+      {editing && <EditUserDialog user={editing} close={() => setEditing(null)} />}
       <CreateUserDialog
         servers={vpnServers}
         open={createOpen} onClose={() => setCreateOpen(false)}
@@ -329,4 +336,48 @@ function CreateUserDialog({ open, onClose, onSubmit, loading, error, servers }: 
       </div>
     </Dialog>
   )
+}
+
+function EditUserDialog({ user, close }: { user: User, close: () => void }) {
+  const qc = useQueryClient()
+  const date = user.expireAt ? new Date(user.expireAt) : null
+  const initial = date ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+  const [until, setUntil] = useState(initial)
+  const [limit, setLimit] = useState(String(user.trafficLimitGb))
+  const changed = Number(limit) !== user.trafficLimitGb
+  const save = useMutation({
+    mutationFn: () => updateUser(user.id, {
+      ...(changed && { trafficLimitGb: Number(limit) }),
+      ...(until !== initial && { expireAt: until ? new Date(until).toISOString() : null }),
+    }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['users'] })
+      qc.invalidateQueries({ queryKey: ['stats'] })
+      close()
+    },
+  })
+  const exhausted = Number(limit) > 0 && Number(limit) <= user.trafficUsedGb
+  return <Dialog open title="Доступ к VPN" description={user.name} onClose={close} className="max-h-[90dvh] overflow-y-auto">
+    <form className="grid gap-5 text-sm text-sub" onSubmit={e => { e.preventDefault(); save.mutate() }}>
+      <Input id="quota" label="Лимит трафика, ГиБ" type="number" min="0" step="any" required
+        value={limit} onChange={e => setLimit(e.target.value)}
+        hint={'Использовано ' + formatBytes(user.trafficUsedGb) + '. Укажите 0 для безлимита.'} />
+      <div>
+        <Input id="expiry" label="Доступ до · местное время" type="datetime-local" className="[color-scheme:dark]"
+          max="9999-12-31T23:59" value={until} onChange={e => setUntil(e.target.value)} />
+        <button type="button" className="mt-2 text-[#a69efa] disabled:text-sub" disabled={!until} onClick={() => setUntil('')}>
+          {until ? 'Снять ограничение по времени' : 'Бессрочно'}
+        </button>
+      </div>
+      {(exhausted || Date.parse(until) <= Date.now()) && <p className="text-warning" role="alert">
+        {exhausted ? 'Лимит уже исчерпан.' : 'Срок уже истёк.'} Доступ к VPN будет закрыт.
+      </p>}
+      <p>Ссылка подписки и расход трафика сохранятся.</p>
+      {save.error && <p role="alert" className="text-danger">{save.error.message}</p>}
+      <div className="flex justify-end gap-3">
+        <Button type="button" variant="outline" onClick={close}>Отмена</Button>
+        <Button type="submit" loading={save.isPending} disabled={save.isPending || (!changed && until === initial)}>Сохранить</Button>
+      </div>
+    </form>
+  </Dialog>
 }

@@ -1,15 +1,18 @@
 import { cn } from '@/lib/utils'
 
 interface SwitchProps {
+  label?: string
   checked: boolean
   onCheckedChange: (v: boolean) => void
   disabled?: boolean
   className?: string
 }
 
-export function Switch({ checked, onCheckedChange, disabled, className }: SwitchProps) {
+export function Switch({ label, checked, onCheckedChange, disabled, className }: SwitchProps) {
   return (
     <button
+      type="button"
+      aria-label={label}
       role="switch"
       aria-checked={checked}
       disabled={disabled}

@@ -64,7 +64,7 @@ export function Servers() {
   const pushMut = useMutation({
     mutationFn: pushNodeUpdate,
     onSuccess: (res) => {
-      setUpdateMsg(`Ноды получат ${res.version} на следующем heartbeat (~10 сек)`)
+      setUpdateMsg(`Агенты получат ${res.version} при следующей синхронизации`)
       setTimeout(() => setUpdateMsg(''), 6000)
       setTimeout(() => qc.invalidateQueries({ queryKey: ['servers'] }), 15_000)
     },
@@ -85,10 +85,11 @@ export function Servers() {
           <h1 className="text-[22px] font-semibold text-text" style={{ letterSpacing: '-0.02em' }}>Серверы</h1>
           {mainVersion && <div className="mt-1.5 flex flex-wrap gap-x-3 text-[13px] text-sub">
             <span>Main · {mainVersion}</span>
-            {differing > 0 && <span className="text-warning">Другая версия у нод · {differing}</span>}
+            {differing > 0 && <span>Другая версия агента · {differing}</span>}
             {unknown > 0 && <span>Версия неизвестна · {unknown}</span>}
             {nodes.length > 0 && !differing && !unknown && <span>Все ноды на той же версии</span>}
           </div>}
+          {nodes.length > 0 && <p className="mt-2 text-[13px] text-sub">Интерфейс работает на Main. Для изменений только в интерфейсе обновлять агенты не нужно.</p>}
         </div>
         <div className="flex items-center gap-2">
           {nodes.length > 0 && (
@@ -99,7 +100,7 @@ export function Servers() {
                 loading={pushMut.isPending}
                 onClick={() => pushMut.mutate()}
               >
-                <Upload className="w-3.5 h-3.5" /> Обновить ноды
+                <Upload className="w-3.5 h-3.5" /> Обновить агенты
               </Button>
             </div>
           )}
@@ -156,8 +157,8 @@ export function Servers() {
                     <div className="space-y-3">
                       <InfoRow label="IP адрес"  value={server.publicIp}      />
                       <InfoRow label="Порт"       value={`:${server.hy2Port}`} />
-                      <InfoRow label="Версия панели" value={
-                        <span className={mainVersion && server.panelVersion && server.panelVersion !== mainVersion ? 'text-warning' : 'text-text'}
+                      <InfoRow label={server.name === 'main' ? 'Версия панели' : 'Версия агента'} value={
+                        <span className="text-text"
                           title={server.connectionStatus === 'offline' ? 'Последняя известная версия' : undefined}>
                           {server.panelVersion || 'Нет данных'}
                         </span>
@@ -277,7 +278,7 @@ function ServerDetailDialog({
                   </span>
                 } />
                 {server.hy2Version && <InfoRow label="Версия Hysteria2" value={server.hy2Version} />}
-                <InfoRow label="Версия панели" value={server.panelVersion || 'Нет данных'} />
+                <InfoRow label={server.name === 'main' ? 'Версия панели' : 'Версия агента'} value={server.panelVersion || 'Нет данных'} />
               </div>
 
               {/* Сетевые параметры */}
