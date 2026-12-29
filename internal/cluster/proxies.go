@@ -154,6 +154,7 @@ func (r *Registry) RunProxies(ctx context.Context, m *appproxy.Manager) {
 		var main models.Server
 		if r.db.Where("name = ?", "main").First(&main).Error == nil {
 			r.saveReports(main.ID, m.Reports())
+			r.services.storeRoutes(main.ID, m.RouteReports(), time.Now())
 			m.Apply(r.proxyList(main.ID, true))
 			m.CheckServices(r.services.round.Load())
 		}

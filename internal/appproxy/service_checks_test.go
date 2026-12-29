@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/9seconds/mtg/v2/essentials"
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 )
 
@@ -169,6 +170,11 @@ func TestTelegramProbeRequiresReplyAndHonorsDeadline(t *testing.T) {
 }
 
 func TestServiceCheckUsesCascade(t *testing.T) {
+	t.Run("subscription", func(t *testing.T) { checkCascadeProbe(t, 5) })
+	t.Run("single-link", func(t *testing.T) { checkCascadeProbe(t, 0) })
+}
+
+func checkCascadeProbe(t *testing.T, route uint) {
 	ln := loopbackListener(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -176,7 +182,7 @@ func TestServiceCheckUsesCascade(t *testing.T) {
 	ln.(*net.TCPListener).SetDeadline(deadline)
 	got := make(chan ServiceResults, 1)
 	go func() {
-		got <- measurePath(ctx, probePath{route: 5, exit: 2, endpoint: ln.Addr().String()}, false)
+		got <- measurePath(ctx, probePath{route: route, exit: 2, endpoint: ln.Addr().String()}, false)
 	}()
 	// Withhold all SOCKS replies until every DC has been requested. This
 	// catches sequential checks, duplicate addresses and direct fallbacks.
@@ -217,6 +223,60 @@ func TestServiceCheckUsesCascade(t *testing.T) {
 	if results.Telegram != 0 || !slices.Equal(results.TelegramDCs, []int{0, 0, 0, 0, 0}) ||
 		results.WebResults != nil || results.CheckedAt.IsZero() {
 		t.Fatalf("unexpected cascade result: %+v", results)
+	}
+}
+
+func TestVPNRouteChecksShareProbesAndFollowAppliedPaths(t *testing.T) {
+	const endpoint = "127.0.0.1:1080"
+	now := time.Now()
+	m := &Manager{ctx: t.Context()}
+	routes := []hyconfig.ServiceRoute{
+		{ExitID: 2, Endpoint: endpoint},
+		{RouteID: 10},
+		{RouteID: 11, ExitID: 2, Endpoint: endpoint},
+		{RouteID: 12, ExitID: 3, Endpoint: "127.0.0.1:30001"},
+		{RouteID: 13, ExitID: 4}, // unavailable, must not inherit direct results
+	}
+	m.SetServiceRoutes(func() []hyconfig.ServiceRoute { return routes })
+	var calls atomic.Int32
+	measure := func(_ context.Context, path probePath, web bool) ServiceResults {
+		calls.Add(1)
+		if !web || (path.exit == 0) != (path.endpoint == "") {
+			t.Error("incomplete or misdirected VPN check")
+		}
+		return ServiceResults{CheckedAt: now, TelegramDCs: make([]int, 5),
+			WebResults: &WebResults{YouTube: int(path.exit) + 1, SiteResults: &SiteResults{}}}
+	}
+	m.scheduleChecks(7, now, measure)
+	waitChecks(t, m)
+	reports := m.RouteReports()
+	if len(reports) != 4 || calls.Load() != 3 {
+		t.Fatalf("without proxies: %d reports from %d probes", len(reports), calls.Load())
+	}
+	for i, r := range reports {
+		if r.RouteID != routes[i].RouteID || r.ExitID != routes[i].ExitID ||
+			r.ServiceRound != 7 || r.Services.YouTube != int(r.ExitID)+1 {
+			t.Fatalf("wrong path or batch %+v", r)
+		}
+	}
+	m.tasks = map[uint]*task{1: {
+		cfg:   models.AppProxy{Enabled: true, Kind: "mtproto", RouteID: 11, ExitID: 2},
+		route: func(uint, uint) string { return endpoint }, state: "running",
+	}}
+	m.scheduleChecks(7, now, measure)
+	waitChecks(t, m)
+	if p := m.Reports()[0]; calls.Load() != 3 || p.Used != 0 || p.Services == nil || p.Services.WebResults != nil {
+		t.Fatal("proxy should reuse the VPN check without web results or metering")
+	}
+	routes = []hyconfig.ServiceRoute{{RouteID: 11, ExitID: 2, Endpoint: "127.0.0.1:30002"}}
+	if len(m.RouteReports()) != 0 {
+		t.Fatal("reported stale data after listener changed")
+	}
+	routes = nil
+	m.tasks = nil
+	m.scheduleChecks(7, now, measure)
+	if len(m.checks) != 0 || len(m.RouteReports()) != 0 {
+		t.Fatal("kept measurements for stopped paths")
 	}
 }
 

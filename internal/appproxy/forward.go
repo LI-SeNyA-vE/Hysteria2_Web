@@ -41,7 +41,7 @@ func public(ip netip.Addr) bool {
 // Resolve once, reject private, local and metadata destinations, then dial
 // the checked numeric address. Never pass the hostname to a second resolver.
 func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := t.dialPublic(ctx, network, addr)
+	conn, err := dialPublic(ctx, network, addr, t.connect)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (t *task) dial(ctx context.Context, network, addr string) (net.Conn, error)
 
 // Service probes use the same destination checks and route as users without
 // charging the network check to one of the accounts sharing that route.
-func (t *task) dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+func dialPublic(ctx context.Context, network, addr string, connect func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (t *task) dialPublic(ctx context.Context, network, addr string) (net.Conn, 
 		}
 	}
 	for _, ip := range ips {
-		conn, err := t.connect(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(p)))
+		conn, err := connect(ctx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(p)))
 		if err == nil {
 			return conn, nil
 		}
@@ -89,17 +89,21 @@ func (t *task) dialPublic(ctx context.Context, network, addr string) (net.Conn, 
 }
 
 func (t *task) connect(ctx context.Context, network, addr string) (net.Conn, error) {
-	if t.cfg.ExitID == 0 {
+	path, ok := t.probePath()
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return path.connect(ctx, network, addr)
+}
+
+func (path probePath) connect(ctx context.Context, network, addr string) (net.Conn, error) {
+	if path.exit == 0 {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
-	if t.route == nil || t.cfg.RouteID == 0 {
+	if path.endpoint == "" {
 		return nil, net.ErrClosed
 	}
-	endpoint := t.route(t.cfg.RouteID, t.cfg.ExitID)
-	if endpoint == "" {
-		return nil, net.ErrClosed
-	}
-	d, err := proxy.SOCKS5("tcp", endpoint, nil, proxy.Direct)
+	d, err := proxy.SOCKS5("tcp", path.endpoint, nil, proxy.Direct)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,7 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cable, ChevronDown, ChevronRight, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Pencil, Trash2 } from 'lucide-react'
+import { Cable, ChevronRight, Globe, KeyRound, Lock, Plus, QrCode, Search, Send, Pencil, Trash2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { VPNRoute } from '@/components/RouteEditor'
 import { Link } from 'react-router-dom'
@@ -16,7 +16,8 @@ import { Select } from '@/components/ui/select'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { copyToClipboard, formatBytes } from '@/lib/utils'
-import { serviceReadings, type Reading } from '@/lib/proxyServices'
+import { ServiceChecks, ServiceSummary } from '@/components/ServiceChecks'
+import { serviceReadings } from '@/lib/proxyServices'
 import type { Server } from '@/types'
 
 const states: Record<string, string> = {
@@ -50,70 +51,6 @@ function TelegramStatus({ proxy: p }: { proxy: ProxyInfo }) {
   </p>
 }
 
-function ResponseTime({ value, compact }: { value: Reading, compact?: boolean }) {
-  if (value === undefined) return compact
-    ? <span><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></span>
-    : <span className="text-sub">Нет данных</span>
-  if (value === 'partial') return <span className="text-warning">
-    <span aria-hidden="true">1/2</span><span className="sr-only">Доступен один из двух сайтов</span>
-  </span>
-  if (typeof value === 'object') {
-    const count = value.availableDCs
-    return <span className={count === 5 ? 'text-success' : count === 0 ? 'text-danger' : 'text-warning'}>
-      <span aria-hidden="true">{count}/5 ДЦ</span>
-      <span className="sr-only">Дата-центров с ответом {count} из 5</span>
-    </span>
-  }
-  if (value === 0) return <span className="text-danger">{compact ? 'нет' : 'Нет ответа'}</span>
-  return <span className="text-success">{value} мс</span>
-}
-
-function ServiceStatus({ proxy: p, offline }: { proxy: ProxyInfo, offline: boolean }) {
-  const checks = offline ? undefined : serviceReadings(p.kind, p.services)
-  const telegramOnly = p.kind === 'mtproto'
-  return <details className="group @container mt-2 min-w-36 text-xs text-sub tabular-nums">
-    <summary className="flex flex-wrap items-center justify-between gap-1 min-h-7 rounded-md cursor-pointer list-none hover:text-text [&::-webkit-details-marker]:hidden">
-      <span className="sr-only">Доступность сервисов через {p.name}. </span>
-      <span className={checks && !telegramOnly ? 'grid min-w-0 flex-1 grid-cols-2 @[13rem]:grid-cols-3 gap-x-2 gap-y-1.5' : 'min-w-0 flex-1'}>
-        {telegramOnly && 'Маршрут · '}
-        {checks ? checks.summary.map(([name, value]) =>
-          <span key={name} className={telegramOnly ? '' : 'flex flex-col @[23rem]:flex-row gap-x-1 whitespace-nowrap'}>
-            {name} <ResponseTime value={value} compact/>
-          </span>
-        ) : (telegramOnly ? 'Telegram' : 'Сервисы') + ' · нет данных'}
-      </span>
-      <ChevronDown size={14} aria-hidden="true" className="shrink-0 group-open:rotate-180"/>
-      {telegramOnly && checks && checks.details.length === 5 && (
-        <span className="grid w-full grid-cols-2 @[12rem]:grid-cols-3 @[16rem]:grid-cols-5 gap-1 text-[11px] leading-4">
-          {checks.details.map(([name, value]) =>
-            <span key={name} className="flex flex-col">
-              {name} <ResponseTime value={value} compact/>
-            </span>
-          )}
-        </span>
-      )}
-    </summary>
-    <div className="w-0 min-w-full mt-1 pt-2 border-t border-white/[.08] leading-relaxed space-y-2">
-      {checks && !telegramOnly && <dl className="space-y-1">
-        {checks.details.map(([name, value]) =>
-          <div className="flex justify-between gap-2 flex-wrap" key={name}>
-            <dt className="text-text">{name}</dt>
-            <dd><ResponseTime value={value}/></dd>
-          </div>
-        )}
-      </dl>}
-      <p>Замер до дата-центров Telegram идёт от входного сервера через выбранный выход. Время от телефона до сервера сюда не входит.</p>
-      {telegramOnly && <p>MTProto работает только с Telegram. Проверка маршрута не использует ваш ключ.</p>}
-      {!telegramOnly && <>
-        <p>RU — среднее время ответа двух сайтов. При отметке 1/2 только один прошёл проверку.</p>
-        <p>Доступность веб-страниц не гарантирует вход в аккаунт, генерацию ответов или воспроизведение видео.</p>
-      </>}
-      <p>{checks && <>Проверено в <time dateTime={checks.checkedAt}>{new Date(checks.checkedAt).toLocaleTimeString('ru')}</time>. </>}
-        Автопроверка каждые 2 мин.</p>
-    </div>
-  </details>
-}
-
 function BusyStatus({ proxy: p }: { proxy: ProxyInfo }) {
   const reason = p.detail === 'reserved' ? 'зарезервирован для служб панели'
     : p.detail === 'protocol' ? 'используется другим протоколом'
@@ -126,8 +63,12 @@ function BusyStatus({ proxy: p }: { proxy: ProxyInfo }) {
   </div>
 }
 
+function portChecked(p: ProxyInfo) {
+  return p.checked && Date.now() - Date.parse(p.checked) < 150000
+}
+
 function PortStatus({ proxy: p, main }: { proxy: ProxyInfo, main: boolean }) {
-  const fresh = p.checked && Date.now() - Date.parse(p.checked) < 150000
+  const fresh = portChecked(p)
   const from = main ? 'с ноды' : 'с Main'
   const state = p.autoFirewall ? (firewallStates[p.firewall ?? ''] ?? 'Обновите агент для автонастройки') : 'Ручная настройка порта'
   return <div className="text-xs text-sub mt-1 min-w-32">
@@ -141,6 +82,57 @@ function PortStatus({ proxy: p, main }: { proxy: ProxyInfo, main: boolean }) {
 
 const portSettings = (id: number, port?: number) => '/servers?server=' + id + '&tab=proxies' + (port ? '&port=' + port : '')
 const label = (s: Server) => s.displayName || (s.name === 'main' ? 'Main' : s.name)
+
+function StatusBadge({ state }: { state: string }) {
+  return <Badge dot variant={state === 'running' ? 'success' : state === 'disabled' ? 'muted' : state === 'pending' ? 'warning' : 'danger'}>
+    {states[state] ?? state}
+  </Badge>
+}
+
+function ProxyStatus({ proxy: p, offline, open }: { proxy: ProxyInfo, offline: boolean, open: () => void }) {
+  const warning = portChecked(p) && !p.reachable ? 'Порт недоступен'
+    : p.firewall === 'error' || p.firewall === 'ambiguous' ? 'Проверьте фаервол'
+    : p.kind === 'mtproto' && ['rejected', 'incomplete', 'dial_failed', 'silent'].includes(p.detail ?? '') ? 'Ошибка подключения' : ''
+  return <button type="button" aria-haspopup="dialog" onClick={open} title="Проверить подключение"
+    className="group flex items-center justify-between gap-2 rounded-xl text-left -mx-2 px-2 py-1 cursor-pointer hover:bg-white/5">
+    <span className="sr-only">Проверка прокси {p.name}. </span>
+    <span className="flex flex-col items-start gap-1">
+      <StatusBadge state={offline ? 'offline' : p.state}/>
+      {!offline && p.state === 'running' && <span className="text-xs text-sub">
+        {warning ? <span className="text-warning">{warning}</span>
+          : <ServiceSummary checks={serviceReadings(p.kind, p.services)}/>}
+      </span>}
+    </span>
+    <ChevronRight className="shrink-0 text-sub group-hover:text-text" size={15} aria-hidden="true"/>
+  </button>
+}
+
+function ProxyCheckDialog({ proxy: p, node, offline, close }: {
+  proxy: ProxyInfo, node?: Server, offline: boolean, close: () => void,
+}) {
+  return <Dialog open title="Проверка прокси" onClose={close} className="max-w-xl max-h-[90dvh] overflow-y-auto">
+    <div className="flex flex-wrap gap-3 justify-between items-center">
+      <StatusBadge state={offline ? 'offline' : p.state}/>
+      <RefreshStatus sources={['proxies', 'servers', 'proxy-ports']} probe/>
+    </div>
+    <div className="my-5 text-sm space-y-1">
+      <h3 className="font-medium [overflow-wrap:anywhere]">{p.name}</h3>
+      <p className="text-xs text-sub [overflow-wrap:anywhere]">
+        {protocols[p.kind]} · {p.host || 'Нет адреса'} · <Link to={portSettings(p.serverId, p.port)}
+          className="text-indigo-300 hover:underline">TCP {p.port} · Настройки порта</Link>
+      </p>
+      {offline ? <p role="alert" className="text-warning">Нет связи с панелью. Статус мог измениться.</p> : <>
+        {p.state === 'busy' && <BusyStatus proxy={p}/>}
+        <TelegramStatus proxy={p}/>
+        {p.state === 'running' && <PortStatus proxy={p} main={node?.name === 'main'}/>}
+      </>}
+    </div>
+    {p.state === 'running' && !offline && <div className="border-t border-white/[.08] pt-4">
+      <h3 className="text-sm font-medium mb-3">Доступность по маршруту</h3>
+      <ServiceChecks checks={serviceReadings(p.kind, p.services)}/>
+    </div>}
+  </Dialog>
+}
 
 const choices = [
   { kind: 'mtproto', icon: Send, name: 'Telegram', detail: 'MTProto · подключение по ссылке или QR-коду' },
@@ -158,11 +150,12 @@ export function Proxies() {
   const action = useMutation({ mutationFn: updateProxy, onSuccess: refresh })
   const [creating, setCreating] = useState<Protocol>()
   const [search, setSearch] = useState('')
-  const [dialog, setDialog] = useState<{ id: number, mode: 'access' | 'edit' | 'delete' }>()
+  const [dialog, setDialog] = useState<{ id: number, mode: 'access' | 'edit' | 'delete' | 'status' }>()
   const close = () => setDialog(undefined)
   const servers = nodes.data ?? []
   const byId = new Map(servers.map(s => [s.id, s]))
   const items = list.data ?? []
+  const offline = list.isError || list.fetchStatus === 'paused'
   const selected = items.find(p => p.id === dialog?.id)
   const term = search.trim().toLowerCase()
   const filtered = items.filter(p => {
@@ -218,20 +211,13 @@ export function Proxies() {
                 </td>
                 <td className="px-4 py-5 min-w-36 max-w-60 [overflow-wrap:anywhere]">
                   {p.routeId ? routes.data?.find(r => r.id === p.routeId)?.name ?? 'Маршрут №' + p.routeId : node ? label(node) + ' · напрямую' : '—'}
-                  <div className="mt-1 text-xs text-sub">
-                    {p.host || '—'} · <Link to={portSettings(p.serverId, p.port)} title="Порт и фаервол сервера" className="text-indigo-300 hover:underline">TCP {p.port}</Link>
-                  </div>
                 </td>
                 <td className="px-4 py-5 whitespace-nowrap text-[13px]">
                   {formatBytes(p.used / 2 ** 30)} <span className="text-dim">/</span> {p.limit ? formatBytes(p.limit / 2 ** 30) : '∞'}
                   <div className="mt-1 text-xs text-sub">{p.expires ? 'До ' + new Date(p.expires).toLocaleString('ru', {dateStyle:'short',timeStyle:'short'}) : 'Бессрочно'}</div>
                 </td>
                 <td className="px-4 py-5">
-                  <Badge dot variant={running ? 'success' : p.state === 'disabled' ? 'muted' : p.state === 'pending' ? 'warning' : 'danger'}>{states[p.state] ?? p.state}</Badge>
-                  {p.state === 'busy' && <BusyStatus proxy={p}/>}
-                  <TelegramStatus proxy={p}/>
-                  {running && <PortStatus proxy={p} main={node?.name === 'main'}/>}
-                  {running && <ServiceStatus proxy={p} offline={list.isError || list.fetchStatus === 'paused'}/>}
+                  <ProxyStatus proxy={p} offline={offline} open={() => setDialog({ id: p.id, mode: 'status' })}/>
                 </td>
                 <td className="pl-2 pr-6 py-5">
                   <div className="flex items-center justify-end">
@@ -252,6 +238,7 @@ export function Proxies() {
       <p className="text-[13px] text-sub mt-4">Запуск на ноде занимает до минуты. При потере связи доступ отключается через 90 секунд.</p>
     </>}
     {creating && <ProxyEditor initial={creating} routes={routes.data ?? []} items={items} servers={servers} close={() => setCreating(undefined)} saved={refresh}/>}
+    {selected && dialog?.mode === 'status' && <ProxyCheckDialog proxy={selected} node={byId.get(selected.serverId)} offline={offline} close={close}/>}
     {selected && dialog?.mode === 'access' && (selected.state === 'running'
       ? <Access current={selected} close={close}/>
       : <Dialog open title="Подключение" onClose={close}><p>{states[selected.state] ?? selected.state}</p></Dialog>)}

@@ -10,7 +10,6 @@ import (
 
 	"github.com/9seconds/mtg/v2/essentials"
 	"github.com/9seconds/mtg/v2/mtglib/dcprobe"
-	"hysteria2-web/internal/models"
 )
 
 const telegramDCCount = 5
@@ -81,6 +80,14 @@ type probePath struct {
 	endpoint    string
 }
 
+// VPN measurements were introduced after the full web and five-DC batch.
+func (s ServiceResults) ForRoute(now time.Time) *ServiceResults {
+	if s.WebResults == nil || s.SiteResults == nil || len(s.TelegramDCs) != telegramDCCount {
+		return nil
+	}
+	return s.ForProxy("socks5", now)
+}
+
 func (t *task) probePath() (probePath, bool) {
 	if t.cfg.ExitID == 0 {
 		return probePath{}, true
@@ -115,6 +122,9 @@ func (m *Manager) scheduleChecks(round int64, now time.Time, measure func(contex
 		m.probeSlots = make(chan struct{}, 4)
 	}
 	wanted := map[probePath]bool{}
+	for _, path := range m.vpnPaths() {
+		wanted[path] = true
+	}
 	for _, t := range m.tasks {
 		if t.state != "running" || t.reason(now) != "" {
 			continue
@@ -222,24 +232,25 @@ func measurePath(parent context.Context, path probePath, web bool) ServiceResult
 	defer cancel()
 	// Bind to the exact SOCKS endpoint at dispatch. A missing cascade must
 	// never silently turn a failed check into a successful direct connection.
-	t := task{cfg: models.AppProxy{RouteID: path.route, ExitID: path.exit},
-		route: func(uint, uint) string { return path.endpoint }}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dialPublic(ctx, network, addr, path.connect)
+	}
 	results := ServiceResults{TelegramDCs: make([]int, telegramDCCount)}
 	var wg sync.WaitGroup
 	// Each DC has its own connection. A silent DC cannot delay the others
 	// or extend the shared deadline for this route.
 	for i := range results.TelegramDCs {
-		wg.Go(func() { results.TelegramDCs[i] = probeTelegram(ctx, i+1, t.dialPublic) })
+		wg.Go(func() { results.TelegramDCs[i] = probeTelegram(ctx, i+1, dial) })
 	}
 	if web {
 		w := &WebResults{SiteResults: &SiteResults{}}
 		results.WebResults = w
-		wg.Go(func() { w.Lenta = probeWeb(ctx, t.dialPublic, "lenta") })
-		wg.Go(func() { w.Rambler = probeWeb(ctx, t.dialPublic, "rambler") })
-		wg.Go(func() { w.YouTube = probeWeb(ctx, t.dialPublic, "youtube") })
-		wg.Go(func() { w.ChatGPT = probeWeb(ctx, t.dialPublic, "chatgpt") })
-		wg.Go(func() { w.Gemini = probeWeb(ctx, t.dialPublic, "gemini") })
-		wg.Go(func() { w.GitHub = probeWeb(ctx, t.dialPublic, "github") })
+		wg.Go(func() { w.Lenta = probeWeb(ctx, dial, "lenta") })
+		wg.Go(func() { w.Rambler = probeWeb(ctx, dial, "rambler") })
+		wg.Go(func() { w.YouTube = probeWeb(ctx, dial, "youtube") })
+		wg.Go(func() { w.ChatGPT = probeWeb(ctx, dial, "chatgpt") })
+		wg.Go(func() { w.Gemini = probeWeb(ctx, dial, "gemini") })
+		wg.Go(func() { w.GitHub = probeWeb(ctx, dial, "github") })
 	}
 	wg.Wait()
 	results.Telegram = results.TelegramDCs[1]

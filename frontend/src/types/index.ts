@@ -1,6 +1,9 @@
+import type { ProxyServices } from '@/api/proxies'
+
 export type ServerRole = 'main' | 'node1' | 'node2' | 'main_node1'
 
 export interface Server {
+  routeChecks?: { routeId: number, exitId: number, services?: ProxyServices }[]
   sharedProxies?: boolean
   proxyEdits?: boolean
   supportsProxies?: boolean

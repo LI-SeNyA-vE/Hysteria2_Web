@@ -130,7 +130,17 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 	if req.Hy2Port > 0 && req.Hy2Port <= 65535 && req.Hy2Port != s.Hy2Port && req.Running {
 		updates["hy2_port"] = req.Hy2Port
 	}
-	r.db.Model(&s).Updates(updates)
+	wasRunning, lastSeen := s.Hy2Running, s.LastSeenAt
+	if err := r.db.Model(&s).Updates(updates).Error; err != nil {
+		log.Printf("cluster: server=%d heartbeat write failed: %v", s.ID, err)
+	} else {
+		if wasRunning != req.Running {
+			log.Printf("cluster: server=%d VPN running=%t", s.ID, req.Running)
+		}
+		if lastSeen != nil && now.Sub(*lastSeen) >= 30*time.Second {
+			log.Printf("cluster: server=%d heartbeat gap=%s", s.ID, now.Sub(*lastSeen).Round(time.Second))
+		}
+	}
 
 	// Сохраняем логи ноды в памяти (обрезаем до maxNodeLogLines)
 	if len(req.Logs) > 0 {
@@ -156,6 +166,13 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 
 	desired := r.buildDesiredConfig(s.Role, s.Name)
 	desired.PortCheck = r.portProbe(req)
+	if s.Role == models.RoleNode1 && req.KeyHash != "" {
+		if !req.Running {
+			req.RouteReports = nil
+		}
+		r.services.storeRoutes(s.ID, req.RouteReports, now)
+		desired.ServiceRound = r.services.round.Load()
+	}
 	if req.SupportsProxies && req.KeyHash != "" && s.Name != "main" {
 		r.saveReports(s.ID, req.ProxyReports)
 		desired.Proxies = r.proxyList(s.ID, req.SharedProxies)

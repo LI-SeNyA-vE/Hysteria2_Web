@@ -65,6 +65,7 @@ type Manager struct {
 	applyMu              sync.Mutex // serialize configuration generation and client replacement
 	mu                   sync.Mutex
 	srv                  *supervisor // server-процесс
+	noLinkUsers          bool        // subscriptions can run while a pinned exit is unavailable
 	routeClients         []*supervisor
 	clientSrv            *supervisor  // client-процесс (каскад, только на node1)
 	currentCascade       *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
@@ -139,6 +140,7 @@ func (m *Manager) Start() error {
 
 	m.mu.Lock()
 	m.activePort = port
+	m.noLinkUsers = false
 	if m.srv == nil {
 		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)
 	}
@@ -345,6 +347,7 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 		c.start()
 	}
 	m.currentCascade = ob
+	m.noLinkUsers = len(nc.Users) == 0
 	if nc.Run {
 		m.activePort = nc.Port
 		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)

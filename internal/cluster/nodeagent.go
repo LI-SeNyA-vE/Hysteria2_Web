@@ -120,6 +120,9 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 			req.MainResults = append(req.MainResults, <-a.results)
 		}
 		req.ProxyReports = a.proxies.Reports()
+		if req.Running && a.cfg.Role == "node1" {
+			req.RouteReports = a.proxies.RouteReports()
+		}
 	}
 	if a.cfg.Role == "node1" && req.Running {
 		for name, v := range a.mgr.ReadTraffic(a.statsSecret) {

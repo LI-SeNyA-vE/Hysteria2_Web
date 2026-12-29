@@ -82,6 +82,7 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Get("/api/vpn-routes", s.listVPNRoutes)
 		r.Put("/api/vpn-routes", s.saveVPNRoute)
 		r.Post("/api/vpn-routes/auto-names", s.resetRouteNames)
+		r.Post("/api/vpn-routes/refresh", s.refreshVPNRoutes)
 		r.Delete("/api/vpn-routes/{id}", s.deleteVPNRoute)
 		r.Get("/api/profile-pairs", s.listPairs)
 		r.Put("/api/profile-pairs", s.savePair)

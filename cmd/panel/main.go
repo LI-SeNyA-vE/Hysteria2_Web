@@ -151,6 +151,9 @@ func main() {
 		routeSOCKS = mgr.RouteSOCKS
 	}
 	proxies := appproxy.New(ctx, proxyCert, routeSOCKS)
+	if mgr != nil && (cfg.Role == models.RoleMainNode1 || cfg.Role == models.RoleNode1) {
+		proxies.SetServiceRoutes(mgr.ServiceRoutes)
+	}
 	// Reserve before the first sync: the panel and cascade listeners can start later.
 	proxies.ReserveTCP(proxyServicePorts(cfg)...)
 	firewallDone := make(chan struct{})

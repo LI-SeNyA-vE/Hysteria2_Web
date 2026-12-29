@@ -32,6 +32,9 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 		}
 		dtos[i] = toServerDTO(srv)
 	}
+	if s.registry != nil {
+		s.attachRouteChecks(dtos, time.Now())
+	}
 	writeJSON(w, http.StatusOK, dtos)
 }
 

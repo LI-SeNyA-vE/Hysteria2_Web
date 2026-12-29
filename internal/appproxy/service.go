@@ -15,6 +15,7 @@ import (
 
 	"github.com/9seconds/mtg/v2/mtglib"
 
+	"hysteria2-web/internal/hyconfig"
 	"hysteria2-web/internal/models"
 	"hysteria2-web/internal/portcheck"
 )
@@ -33,18 +34,19 @@ type Report struct {
 	Alternative    int             `json:"alternative,omitempty"`
 }
 type Manager struct {
-	checks      map[probePath]*routeCheck
-	probeSlots  chan struct{}
-	route       func(uint, uint) string
-	endpoints   map[int]*endpoint
-	reserved    map[int]bool
-	firewall    map[int]string
-	firewallOff bool
-	ctx         context.Context
-	mu          sync.Mutex
-	tasks       map[uint]*task
-	lease       time.Time
-	cert        func() (*tls.Certificate, error)
+	serviceRoutes func() []hyconfig.ServiceRoute
+	checks        map[probePath]*routeCheck
+	probeSlots    chan struct{}
+	route         func(uint, uint) string
+	endpoints     map[int]*endpoint
+	reserved      map[int]bool
+	firewall      map[int]string
+	firewallOff   bool
+	ctx           context.Context
+	mu            sync.Mutex
+	tasks         map[uint]*task
+	lease         time.Time
+	cert          func() (*tls.Certificate, error)
 }
 type task struct {
 	cfg              models.AppProxy

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { serviceReadings } from '../src/lib/proxyServices.ts'
+import { routeReadings, serviceAvailability, serviceReadings } from '../src/lib/proxyServices.ts'
 
 const now = Date.parse('2026-12-29T15:00:00Z')
 const sample = {
@@ -10,15 +10,12 @@ const sample = {
 }
 
 test('site summary uses the mean while details preserve individual timings and no responses', () => {
-  for (const kind of ['http', 'https', 'socks5']) {
+  for (const kind of ['http', 'https', 'socks5', 'vpn']) {
     const reading = serviceReadings(kind, sample, now)
     const sites = [['YouTube', 0], ['ChatGPT', 94], ['Gemini', 0], ['GitHub', 23]]
     assert.deepEqual(reading.summary, [['RU', 30], ['TG', { availableDCs: 4 }], ...sites])
-    assert.deepEqual(reading.details, [
-      ['lenta.ru', 19], ['www.rambler.ru', 40],
-      ['Telegram DC1', 43], ['Telegram DC2', 60], ['Telegram DC3', 0], ['Telegram DC4', 83], ['Telegram DC5', 106],
-      ...sites,
-    ])
+    assert.deepEqual(reading.russian, [['lenta.ru', 19], ['www.rambler.ru', 40]])
+    assert.deepEqual(reading.dataCenters, [['DC1', 43], ['DC2', 60], ['DC3', 0], ['DC4', 83], ['DC5', 106]])
   }
 })
 
@@ -40,7 +37,9 @@ test('older agents cannot supply timings for new targets', () => {
     ['RU', undefined], ['TG DC2', 55], ['YouTube', 104],
     ['ChatGPT', undefined], ['Gemini', undefined], ['GitHub', undefined],
   ])
-  assert.deepEqual(reading.details.slice(0, 3), [['lenta.ru', undefined], ['www.rambler.ru', undefined], ['Telegram DC2', 55]])
+  assert.deepEqual(reading.russian, [['lenta.ru', undefined], ['www.rambler.ru', undefined]])
+  assert.deepEqual(reading.dataCenters, [['DC2', 55]])
+  assert.equal(serviceAvailability(reading), undefined)
 })
 
 test('only valid measured timings show availability', () => {
@@ -52,7 +51,8 @@ test('only valid measured timings show availability', () => {
 test('MTProto never advertises web access, even if a route has shared results', () => {
   const reading = serviceReadings('mtproto', sample, now)
   assert.deepEqual(reading.summary, [['Telegram', { availableDCs: 4 }]])
-  assert.deepEqual(reading.details, [['DC1', 43], ['DC2', 60], ['DC3', 0], ['DC4', 83], ['DC5', 106]])
+  assert.deepEqual(reading.dataCenters, [['DC1', 43], ['DC2', 60], ['DC3', 0], ['DC4', 83], ['DC5', 106]])
+  assert.deepEqual(reading.russian, [])
 })
 
 test('one DC2 failure does not mask other DCs, no timing is averaged', () => {
@@ -61,7 +61,7 @@ test('one DC2 failure does not mask other DCs, no timing is averaged', () => {
   ]) {
     const reading = serviceReadings('mtproto', { ...sample, telegram: telegramDCs[1], telegramDCs }, now)
     assert.deepEqual(reading.summary, [['Telegram', { availableDCs }]])
-    assert.deepEqual(reading.details.map(([, ms]) => ms), telegramDCs)
+    assert.deepEqual(reading.dataCenters.map(([, ms]) => ms), telegramDCs)
   }
 })
 
@@ -69,7 +69,7 @@ test('absent and malformed DC arrays show only the independently reported DC2 va
   for (const telegramDCs of [undefined, [], [1, 0], [1, 0, 3, 4, 5, 6], [1, 0, null, 4, 5], [1, 0, 3, 4, 10001]]) {
     const reading = serviceReadings('mtproto', { ...sample, telegram: 0, telegramDCs }, now)
     assert.deepEqual(reading.summary, [['Telegram DC2', 0]])
-    assert.deepEqual(reading.details, [['Telegram DC2', 0]])
+    assert.deepEqual(reading.dataCenters, [['DC2', 0]])
   }
 })
 
@@ -78,4 +78,50 @@ test('expired, missing or invalid reports never produce fresh data', () => {
   assert.equal(serviceReadings('http', sample, now - 60000), undefined)
   assert.equal(serviceReadings('http', { ...sample, checkedAt: 'bad' }, now), undefined)
   assert.equal(serviceReadings('http', undefined, now), undefined)
+})
+
+test('a summary distinguishes partial coverage, missing data and complete failure', () => {
+  const all = { ...sample, youtube: 47, gemini: 21, telegramDCs: [43, 60, 12, 83, 106] }
+  const status = override => serviceAvailability(serviceReadings('vpn', { ...all, ...override }, now))
+  assert.equal(status({}), 'all')
+  assert.equal(status({ lenta: 0 }), 'partial')
+  assert.equal(status({ github: 0 }), 'partial')
+  assert.equal(status({ telegramDCs: sample.telegramDCs }), 'partial')
+  assert.equal(status({ chatgpt: undefined }), undefined)
+  assert.equal(status({ telegramDCs: undefined }), undefined)
+  assert.equal(status({ lenta: 0, rambler: 0, youtube: 0, chatgpt: 0, gemini: 0, github: 0, telegramDCs: [0, 0, 0, 0, 0] }), 'none')
+})
+
+const path = { entryId: 7, routeId: 8, exitId: 9 }
+const exit = { id: 9, exitReady: true, connectionStatus: 'online', hy2Running: true }
+const entry = {
+  id: 7, connectionStatus: 'online', hy2Running: true, supportsRoutes: true,
+  routeChecks: [
+    { routeId: 0, exitId: 9, services: { ...sample, youtube: 22 } },
+    { routeId: 8, exitId: 9, services: sample },
+    { routeId: 12, exitId: 0, services: { ...sample, youtube: 61 } },
+  ],
+}
+
+test('only the exact entry, route and exit can supply measurements, even on shared paths', () => {
+  const youtube = (routeId, exitId) => routeReadings(entry, exitId ? exit : undefined, { ...path, routeId, exitId }, now)?.summary[2][1]
+  assert.equal(youtube(0, 9), 22)
+  assert.equal(youtube(8, 9), 0)
+  assert.equal(youtube(12, 0), 61)
+  assert.equal(youtube(0, 0), undefined)
+  assert.equal(youtube(8, 0), undefined)
+  assert.equal(youtube(12, 9), undefined)
+  assert.equal(routeReadings({ ...entry, id: 10 }, exit, path, now), undefined)
+  assert.equal(routeReadings(entry, { ...exit, id: 10 }, path, now), undefined)
+})
+
+test('unavailable servers and stale reports cannot supply route results', () => {
+  for (const change of [{ connectionStatus: 'offline' }, { hy2Running: false }]) {
+    assert.equal(routeReadings({ ...entry, ...change }, exit, path, now), undefined)
+    assert.equal(routeReadings(entry, { ...exit, ...change }, path, now), undefined)
+  }
+  assert.equal(routeReadings(entry, undefined, path, now), undefined)
+  assert.equal(routeReadings(entry, { ...exit, exitReady: false }, path, now), undefined)
+  assert.equal(routeReadings({ ...entry, routeChecks: undefined }, exit, path, now), undefined)
+  assert.equal(routeReadings(entry, exit, path, now + 180001), undefined)
 })

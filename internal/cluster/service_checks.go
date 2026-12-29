@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,51 @@ type serviceCache struct {
 	round    atomic.Int64
 	mu       sync.RWMutex
 	byServer map[uint]map[uint]serviceSample
+	routes   map[uint][]appproxy.RouteReport
+}
+
+// Keep only the latest authenticated snapshot, including an empty one from
+// a stopped entry, an older agent or a tunnel that has just disappeared.
+func (c *serviceCache) storeRoutes(server uint, reports []appproxy.RouteReport, now time.Time) {
+	var next []appproxy.RouteReport
+	seen := make(map[uint]bool)
+	round := c.round.Load()
+	for _, report := range reports {
+		if report.ServiceRound != round || report.Services == nil || seen[report.RouteID] {
+			continue
+		}
+		if report.Services = report.Services.ForRoute(now); report.Services == nil {
+			continue
+		}
+		seen[report.RouteID] = true
+		next = append(next, report)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.routes[server]); n != len(next) {
+		log.Printf("cluster: server=%d VPN route reports=%d", server, len(next))
+	}
+	if len(next) == 0 {
+		delete(c.routes, server)
+		return
+	}
+	if c.routes == nil {
+		c.routes = make(map[uint][]appproxy.RouteReport)
+	}
+	c.routes[server] = next
+}
+
+func (r *Registry) RouteReports(server uint, now time.Time) []appproxy.RouteReport {
+	r.services.mu.RLock()
+	reports := r.services.routes[server]
+	r.services.mu.RUnlock()
+	var current []appproxy.RouteReport
+	for _, report := range reports {
+		if report.ServiceRound == r.services.round.Load() && report.Services.ForRoute(now) != nil {
+			current = append(current, report)
+		}
+	}
+	return current
 }
 
 type serviceSample struct {

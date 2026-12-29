@@ -33,27 +33,28 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
-	ProxyEdits        bool                 `json:"proxyEdits,omitempty"`
-	Remote            string               `json:"-"`
-	SupportsChecks    bool                 `json:"supportsChecks,omitempty"`
-	MainResults       []ProxyCheck         `json:"mainResults,omitempty"`
-	SharedProxies     bool                 `json:"sharedProxies,omitempty"`
-	SupportsProxies   bool                 `json:"supportsProxies,omitempty"`
-	ProxyReports      []appproxy.Report    `json:"proxyReports,omitempty"`
-	TLS               *hysteria.ACMEStatus `json:"tls,omitempty"`
-	SupportsRoutes    bool                 `json:"supportsRoutes,omitempty"`
-	SupportsProfiles  bool                 `json:"supportsProfiles,omitempty"`
-	KeyHash           string               `json:"-"`
-	SupportsPortCheck bool                 `json:"supportsPortCheck,omitempty"`
-	PortResult        *PortProbe           `json:"portResult,omitempty"`
-	Name              string               `json:"name"`
-	Running           bool                 `json:"running"`
-	CertSHA256        string               `json:"certSha256"`
-	Usage             map[string]UsageStat `json:"usage"`
-	Logs              []string             `json:"logs,omitempty"`         // последние строки из logbuf hysteria2
-	PanelVersion      string               `json:"panelVersion,omitempty"` // текущая версия панели на ноде
-	Hy2Version        string               `json:"hy2Version,omitempty"`
-	Hy2Port           int                  `json:"hy2Port,omitempty"`
+	ProxyEdits        bool                   `json:"proxyEdits,omitempty"`
+	Remote            string                 `json:"-"`
+	SupportsChecks    bool                   `json:"supportsChecks,omitempty"`
+	MainResults       []ProxyCheck           `json:"mainResults,omitempty"`
+	SharedProxies     bool                   `json:"sharedProxies,omitempty"`
+	SupportsProxies   bool                   `json:"supportsProxies,omitempty"`
+	ProxyReports      []appproxy.Report      `json:"proxyReports,omitempty"`
+	RouteReports      []appproxy.RouteReport `json:"routeReports,omitempty"`
+	TLS               *hysteria.ACMEStatus   `json:"tls,omitempty"`
+	SupportsRoutes    bool                   `json:"supportsRoutes,omitempty"`
+	SupportsProfiles  bool                   `json:"supportsProfiles,omitempty"`
+	KeyHash           string                 `json:"-"`
+	SupportsPortCheck bool                   `json:"supportsPortCheck,omitempty"`
+	PortResult        *PortProbe             `json:"portResult,omitempty"`
+	Name              string                 `json:"name"`
+	Running           bool                   `json:"running"`
+	CertSHA256        string                 `json:"certSha256"`
+	Usage             map[string]UsageStat   `json:"usage"`
+	Logs              []string               `json:"logs,omitempty"`         // последние строки из logbuf hysteria2
+	PanelVersion      string                 `json:"panelVersion,omitempty"` // текущая версия панели на ноде
+	Hy2Version        string                 `json:"hy2Version,omitempty"`
+	Hy2Port           int                    `json:"hy2Port,omitempty"`
 }
 
 // NodeServerConfig — параметры, которые main передаёт ноде для генерации server.yaml.

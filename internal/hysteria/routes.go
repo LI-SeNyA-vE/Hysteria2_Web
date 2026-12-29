@@ -163,13 +163,17 @@ func (m *Manager) RouteSOCKS(id, exit uint) string {
 		if r.id != id || r.exit != exit {
 			continue
 		}
-		client := r.client
-		if r.addr == m.currentCascade.Addr && exit == m.currentCascade.ExitID {
-			client = m.clientSrv
-		}
-		if client != nil && client.socksAddr == r.addr && client.socksReady.Load() {
+		if m.routeReadyLocked(r) {
 			return r.addr
 		}
 	}
 	return ""
+}
+
+func (m *Manager) routeReadyLocked(r localRoute) bool {
+	client := r.client
+	if r.addr == m.currentCascade.Addr && r.exit == m.currentCascade.ExitID {
+		client = m.clientSrv
+	}
+	return client != nil && client.socksAddr == r.addr && client.socksReady.Load()
 }

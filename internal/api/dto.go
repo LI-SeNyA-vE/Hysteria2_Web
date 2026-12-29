@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"hysteria2-web/internal/appproxy"
 	"hysteria2-web/internal/models"
 	"hysteria2-web/internal/version"
 )
@@ -13,26 +14,33 @@ const GiB = 1 << 30
 
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
-	ProxyEdits       bool    `json:"proxyEdits"`
-	ConnectionStatus string  `json:"connectionStatus"`
-	SharedProxies    bool    `json:"sharedProxies"`
-	SupportsProxies  bool    `json:"supportsProxies"`
-	SupportsRoutes   bool    `json:"supportsRoutes"`
-	SupportsProfiles bool    `json:"supportsProfiles"`
-	CascadeTarget    string  `json:"cascadeTarget"`
-	ExitReady        bool    `json:"exitReady"`
-	ID               uint    `json:"id"`
-	Role             string  `json:"role"`
-	Name             string  `json:"name"`
-	DisplayName      string  `json:"displayName"`
-	PublicIP         string  `json:"publicIp"`
-	PanelURL         string  `json:"panelUrl"`
-	Hy2Port          int     `json:"hy2Port"`
-	Hy2Version       string  `json:"hy2Version"`
-	Hy2Running       bool    `json:"hy2Running"`
-	PanelVersion     string  `json:"panelVersion"`
-	CreatedAt        string  `json:"createdAt"`
-	LastSeenAt       *string `json:"lastSeenAt"`
+	RouteChecks      []routeCheckDTO `json:"routeChecks,omitempty"`
+	ProxyEdits       bool            `json:"proxyEdits"`
+	ConnectionStatus string          `json:"connectionStatus"`
+	SharedProxies    bool            `json:"sharedProxies"`
+	SupportsProxies  bool            `json:"supportsProxies"`
+	SupportsRoutes   bool            `json:"supportsRoutes"`
+	SupportsProfiles bool            `json:"supportsProfiles"`
+	CascadeTarget    string          `json:"cascadeTarget"`
+	ExitReady        bool            `json:"exitReady"`
+	ID               uint            `json:"id"`
+	Role             string          `json:"role"`
+	Name             string          `json:"name"`
+	DisplayName      string          `json:"displayName"`
+	PublicIP         string          `json:"publicIp"`
+	PanelURL         string          `json:"panelUrl"`
+	Hy2Port          int             `json:"hy2Port"`
+	Hy2Version       string          `json:"hy2Version"`
+	Hy2Running       bool            `json:"hy2Running"`
+	PanelVersion     string          `json:"panelVersion"`
+	CreatedAt        string          `json:"createdAt"`
+	LastSeenAt       *string         `json:"lastSeenAt"`
+}
+
+type routeCheckDTO struct {
+	RouteID  uint                     `json:"routeId"`
+	ExitID   uint                     `json:"exitId"`
+	Services *appproxy.ServiceResults `json:"services"`
 }
 
 // Main timestamps heartbeats and evaluates their age on the same clock.

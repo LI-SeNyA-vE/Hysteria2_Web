@@ -1,4 +1,6 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
+import { ServiceChecks, ServiceSummary } from '@/components/ServiceChecks'
+import { routeReadings, type ServiceReadings } from '@/lib/proxyServices'
 import { RouteEditor, type VPNRoute } from '@/components/RouteEditor'
 import { apiFetch } from '@/api/client'
 import { getUsers } from '@/api/users'
@@ -12,11 +14,15 @@ import { Button } from '@/components/ui/button'
 import type { Server } from '@/types'
 
 const title = (s: Server) => s.displayName || s.name
-function Health({ server }: { server: Server }) {
-  const { connectionStatus: status, hy2Running } = server
-  const state = status === 'offline' ? 'Нет связи' : status === 'delayed' ? 'Задержка связи'
+function Health({ server, current }: { server: Server, current: boolean }) {
+  const { hy2Running, lastSeenAt, role } = server
+  const status = current ? server.connectionStatus : undefined
+  const hint = !current ? 'Не удалось получить свежий статус'
+    : role === 'main_node1' ? 'Состояние службы VPN на Main'
+    : lastSeenAt ? 'Последний отчёт агента · ' + new Date(lastSeenAt).toLocaleString('ru') : 'Отчётов от агента ещё нет'
+  const state = status === 'offline' ? 'Нет связи с агентом' : status === 'delayed' ? 'Задержка отчёта'
     : status !== 'online' ? 'Нет данных' : hy2Running ? 'VPN запущен' : 'VPN остановлен'
-  return <span className="inline-flex items-center gap-1.5 text-xs text-sub">
+  return <span title={hint} className="inline-flex items-center gap-1.5 text-xs text-sub">
     <span className={`size-1.5 rounded-full ${status === 'offline' ? 'bg-danger' : status === 'online' && hy2Running ? 'bg-success' : 'bg-warning'}`} />
     {state}
   </span>
@@ -29,7 +35,21 @@ function Line() {
   </div>
 }
 
-function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], assigned?: number }) {
+function RouteChecks({ name, checks }: { name: string, checks: ServiceReadings }) {
+  return <details className="group mt-3">
+    <summary className="flex items-center flex-wrap gap-x-2 gap-y-1 py-2 w-fit list-none cursor-pointer text-xs text-sub hover:text-text [&::-webkit-details-marker]:hidden">
+      <ChevronDown size={14} className="group-open:rotate-180" aria-hidden="true"/>
+      <span>Доступность сервисов<span className="sr-only"> · {name}</span></span>
+      <span aria-hidden="true">·</span>
+      <ServiceSummary checks={checks}/>
+    </summary>
+    <div className="mt-1 pt-3 border-t border-white/[.08]">
+      <ServiceChecks checks={checks}/>
+    </div>
+  </details>
+}
+
+function RouteRow({ entry, exits, assigned, current }: { entry: Server, exits: Server[], assigned?: number, current: boolean }) {
   const qc = useQueryClient()
   const [draft, setDraft] = useState<string>()
   const target = draft ?? entry.cascadeTarget
@@ -62,7 +82,7 @@ function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], 
           <div className="min-w-0">
             <h2 className="text-text font-semibold break-all">{title(entry)}</h2>
             <p className="text-sub text-xs break-all my-1">{entry.publicIp || 'Нет адреса'}</p>
-            <Health server={entry} />
+            <Health server={entry} current={current} />
           </div>
         </div>
         <Line />
@@ -71,7 +91,7 @@ function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], 
           <div className="min-w-0 grow">
             <div className="text-xs">{automatic ? 'Автовыбор' : direct ? 'Прямой выход' : 'Узел 2'}</div>
             <div className="font-semibold text-text break-all my-0.5">{label}</div>
-            {!direct && exit && <Health server={exit} />}
+            {!direct && exit && <Health server={exit} current={current} />}
           </div>
           <ChevronDown className="size-4 shrink-0" />
           <select aria-label={`Выход для ${title(entry)}`} value={target} disabled={save.isPending}
@@ -98,6 +118,8 @@ function RouteRow({ entry, exits, assigned }: { entry: Server, exits: Server[], 
       {blocked && <p className="mt-4 text-sm text-warning">Узел 2 недоступен. Выбери другой выход.</p>}
       {!direct && exit?.exitReady && (exit.connectionStatus === 'offline' || !exit.hy2Running) &&
         <p className="mt-4 text-sm text-warning">Проверь Узел 2. При обрыве связи прямого выхода не будет.</p>}
+      {!dirty && !blocked && !save.isPending && !save.isError && <RouteChecks name={title(entry)}
+        checks={current ? routeReadings(entry, exit, { entryId: entry.id, routeId: 0, exitId: direct ? 0 : exit!.id }) : undefined}/>}
       {dirty && <div className="mt-5 flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs text-sub">Изменение затронет все одиночные ссылки на {title(entry)}. Возможен краткий разрыв соединения.</p>
         <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => { setDraft(undefined); save.reset() }}>Отмена</Button>
@@ -135,6 +157,7 @@ export function Cascade() {
   })
   const visible = routes.filter(r => !filter || !r.excluded?.includes(filter))
   const ready = users.isSuccess && query.isSuccess && list.isSuccess
+  const current = query.isSuccess && query.fetchStatus !== 'paused'
   const add = () => {
     const paths = entries.flatMap(e => [0, ...exits.filter(s => s.exitReady).map(s => s.id)].map(exitId => ({ entryId: e.id, exitId })))
     const free = paths.find(p => entries.some(s => s.id === p.entryId && s.supportsRoutes) &&
@@ -144,7 +167,7 @@ export function Cascade() {
   return <div className="@container max-w-[1160px] px-4 py-7 md:px-10 md:py-10">
     <div className="flex items-center justify-between flex-wrap gap-2">
       <h1 className="text-[22px] font-semibold tracking-tight">Маршруты трафика</h1>
-      <RefreshStatus sources={['servers', 'vpn-routes', 'users']} />
+      <RefreshStatus sources={['servers', 'vpn-routes', 'users']} probe="routes" />
     </div>
     <nav aria-label="Тип подключения" className="mt-5 flex gap-6 border-b border-white/10">
       {['Подписки', 'Одиночные ссылки'].map((name, i) => (
@@ -161,7 +184,7 @@ export function Cascade() {
       <p className="text-sm text-sub my-5">Выбери выход для каждого входного сервера. Все одиночные ссылки на этот сервер используют один маршрут.</p>
       {query.isSuccess && !entries.length && <p className="py-6 text-sub">Добавь входной сервер, чтобы настроить выход в интернет.</p>}
       {!!entries.length && <div className="rounded-2xl bg-elevated border border-white/10 divide-y divide-white/10">
-        {entries.map(e => <RouteRow key={e.id} entry={e} exits={exits}
+        {entries.map(e => <RouteRow key={e.id} entry={e} exits={exits} current={current}
           assigned={users.data?.filter(u => u.serverId === e.id || (!u.serverId && e.role === 'main_node1')).length} />)}
       </div>}
       <p className="mt-4 text-xs text-sub">Назначить входной сервер и скопировать ссылку можно в разделе <Link className="text-indigo-300" to="/users">«Пользователи»</Link>.</p>
@@ -212,7 +235,7 @@ export function Cascade() {
                 <div className="min-w-0">
                   <div className="text-text text-sm break-all">{entry ? title(entry) : (servers.find(s => s.id === r.entryId)?.name ?? 'Сервер №' + r.entryId) + ' · недоступен'}</div>
                   <div className="text-xs text-sub break-all">{entry?.publicIp}</div>
-                  {entry && <Health server={entry} />}
+                  {entry && <Health server={entry} current={current} />}
                 </div>
               </div>
               <Line />
@@ -220,13 +243,16 @@ export function Cascade() {
                 {direct ? <ArrowRight className="size-5 shrink-0" /> : <Waypoints className="size-5 shrink-0" />}
                 <div className="min-w-0">
                   <div className="text-sm font-medium break-all">{direct ? 'Напрямую' : exit ? title(exit) : 'Выход недоступен'}</div>
-                  {exit && <><div className="text-xs text-sub break-all">{exit.publicIp}</div><Health server={exit} /></>}
+                  {exit && <><div className="text-xs text-sub break-all">{exit.publicIp}</div><Health server={exit} current={current} /></>}
                 </div>
               </div>
               <Line />
               <div className="flex items-center gap-2"><Globe2 className="size-5" /><span className="text-text text-sm">Интернет</span></div>
             </div>
             {unavailable && <p className="mt-3 text-warning text-sm">Профиль недоступен. Проверь агент входа и сертификат выхода.</p>}
+            {!unavailable && r.id > 0 && edit?.id !== r.id && <RouteChecks name={r.name}
+              checks={current && ready && list.fetchStatus !== 'paused'
+                ? routeReadings(entry, exit, { entryId: r.entryId, routeId: r.id, exitId: r.exitId }) : undefined}/>}
           </section>
         })}
       </div>}
