@@ -33,6 +33,7 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	ProxyEdits        bool                 `json:"proxyEdits,omitempty"`
 	Remote            string               `json:"-"`
 	SupportsChecks    bool                 `json:"supportsChecks,omitempty"`
 	MainResults       []ProxyCheck         `json:"mainResults,omitempty"`

@@ -6,28 +6,32 @@ import (
 	"context"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type supervisor struct {
-	binPath   string
-	args      []string // аргументы процесса, например ["server","-c","server.yaml"]
-	logWriter io.Writer
-	mu        sync.Mutex
-	done      chan struct{}
-	isRunning bool
-	cancel    context.CancelFunc
+	binPath    string
+	args       []string // аргументы процесса, например ["server","-c","server.yaml"]
+	logWriter  io.Writer
+	socksAddr  string
+	socksReady atomic.Bool
+	mu         sync.Mutex
+	done       chan struct{}
+	isRunning  bool
+	cancel     context.CancelFunc
 }
 
 func newSupervisor(binPath, configPath string, lw io.Writer) *supervisor {
 	return &supervisor{binPath: binPath, args: []string{"server", "-c", configPath}, logWriter: lw}
 }
 
-func newClientSupervisor(binPath, configPath string, lw io.Writer) *supervisor {
-	return &supervisor{binPath: binPath, args: []string{"client", "-c", configPath}, logWriter: newPrefixWriter("[client] ", lw)}
+func newClientSupervisor(binPath, configPath, socksAddr string, lw io.Writer) *supervisor {
+	return &supervisor{binPath: binPath, args: []string{"client", "-c", configPath}, socksAddr: socksAddr, logWriter: newPrefixWriter("[client] ", lw)}
 }
 
 // Строки hysteria2 которые являются шумом и не несут полезной информации.
@@ -158,7 +162,7 @@ func (s *supervisor) supervise(ctx context.Context) {
 		cmd.Stderr = out
 
 		log.Printf("hysteria2: запуск (%v)", s.args)
-		if err := cmd.Start(); err != nil {
+		if err := s.startProcess(cmd); err != nil {
 			log.Printf("hysteria2 %v: не удалось запустить: %v, повтор через %v", s.args[0], err, backoff)
 			select {
 			case <-time.After(backoff):
@@ -169,30 +173,79 @@ func (s *supervisor) supervise(ctx context.Context) {
 			continue
 		}
 
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
+		err := s.waitProcess(ctx, cmd)
+		if ctx.Err() != nil {
+			log.Printf("hysteria2 %v: остановлен", s.args[0])
+			return
+		}
+		if err != nil {
+			log.Printf("hysteria2 %v: упал (%v), перезапуск через %v", s.args[0], err, backoff)
+			select {
+			case <-time.After(backoff):
+			case <-ctx.Done():
+				return
+			}
+			backoff = min(backoff*2, 30*time.Second)
+		} else {
+			log.Printf("hysteria2 %v: завершился штатно", s.args[0])
+			backoff = time.Second
+		}
+	}
+}
 
+func (s *supervisor) startProcess(cmd *exec.Cmd) error {
+	if s.socksAddr != "" {
+		// Never mistake another SOCKS service already on this port for our child.
+		ln, err := net.Listen("tcp4", s.socksAddr)
+		if err != nil {
+			return err
+		}
+		ln.Close()
+	}
+	return cmd.Start()
+}
+
+func (s *supervisor) waitProcess(ctx context.Context, cmd *exec.Cmd) error {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var probe <-chan time.Time
+	if s.socksAddr != "" {
+		probe = time.After(100 * time.Millisecond)
+		defer s.socksReady.Store(false)
+	}
+	for {
 		select {
 		case <-ctx.Done():
 			_ = cmd.Process.Kill()
-			<-done
-			log.Printf("hysteria2 %v: остановлен", s.args[0])
-			return
+			return <-done
 		case err := <-done:
-			if err != nil {
-				log.Printf("hysteria2 %v: упал (%v), перезапуск через %v", s.args[0], err, backoff)
-				select {
-				case <-time.After(backoff):
-				case <-ctx.Done():
-					return
-				}
-				backoff = min(backoff*2, 30*time.Second)
+			return err
+		case <-probe:
+			if socksListening(ctx, s.socksAddr) {
+				s.socksReady.Store(true)
+				probe = nil // one successful greeting per child process
 			} else {
-				log.Printf("hysteria2 %v: завершился штатно", s.args[0])
-				backoff = time.Second
+				probe = time.After(500 * time.Millisecond)
 			}
 		}
 	}
+}
+
+// Hysteria's local SOCKS5 listener accepts no-auth. No destination is contacted.
+func socksListening(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: 250 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "tcp4", addr)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
+	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+		return false
+	}
+	var reply [2]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err == nil && reply == [2]byte{5, 0}
 }
 
 func (s *supervisor) stop() {

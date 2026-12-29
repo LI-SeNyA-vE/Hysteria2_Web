@@ -7,13 +7,39 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 )
 
 type localRoute struct {
-	exit  uint
-	id    uint
-	addr  string
-	users map[string]string
+	exit   uint
+	id     uint
+	addr   string
+	client *supervisor // dedicated client, nil for direct routes and the shared cascade
+	users  map[string]string
+}
+
+// Check every destination before rewriting any client configuration.
+func validateRouteClients(nc NodeConfig) error {
+	validate := func(c *NodeCascadeClient) error {
+		if c == nil {
+			return nil
+		}
+		host, port, err := net.SplitHostPort(c.ServerAddr)
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || host == "" || parseErr != nil || n == 0 {
+			return fmt.Errorf("неверный адрес выхода %d", c.ExitID)
+		}
+		return nil
+	}
+	if err := validate(nc.Cascade); err != nil {
+		return err
+	}
+	for _, path := range nc.Routes {
+		if err := validate(path.Client); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reserve distinct loopback ports while preparing the complete set of clients.
@@ -49,7 +75,8 @@ func (m *Manager) prepareRoutes(nc NodeConfig) (*outboundCfg, []*supervisor, err
 				if err := writeClient(*c, local.addr, file); err != nil {
 					return nil, nil, err
 				}
-				clients = append(clients, newClientSupervisor(m.binaryPath(), file, m.logBuf))
+				local.client = newClientSupervisor(m.binaryPath(), file, local.addr, m.logBuf)
+				clients = append(clients, local.client)
 			}
 		}
 		ob.routes = append(ob.routes, local)
@@ -106,25 +133,42 @@ func (out *outboundCfg) filterActive(valid map[string]string) {
 }
 
 func (m *Manager) ShutdownClients() {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.stopClientsLocked()
+}
+
+func (m *Manager) stopClientsLocked() {
 	if m.clientSrv != nil {
 		m.clientSrv.stop()
 	}
 	for _, c := range m.routeClients {
 		c.stop()
 	}
+	m.clientSrv = nil
+	m.routeClients = nil
+	m.currentCascade = nil
 }
 
 // RouteSOCKS only returns a tunnel belonging to this exact entry path.
 func (m *Manager) RouteSOCKS(id, exit uint) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.currentCascade != nil && exit != 0 {
-		for _, r := range m.currentCascade.routes {
-			if r.id == id && r.exit == exit {
-				return r.addr
-			}
+	if m.currentCascade == nil || id == 0 || exit == 0 {
+		return ""
+	}
+	for _, r := range m.currentCascade.routes {
+		if r.id != id || r.exit != exit {
+			continue
+		}
+		client := r.client
+		if r.addr == m.currentCascade.Addr && exit == m.currentCascade.ExitID {
+			client = m.clientSrv
+		}
+		if client != nil && client.socksAddr == r.addr && client.socksReady.Load() {
+			return r.addr
 		}
 	}
 	return ""

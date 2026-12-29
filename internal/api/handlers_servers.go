@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"gorm.io/gorm"
 
 	"hysteria2-web/internal/models"
 )
@@ -88,6 +89,8 @@ func (s *Server) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
 	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "неверный id")
@@ -106,7 +109,12 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Сначала удалите пары профилей для этого узла")
 		return
 	}
-	if err := s.db.Delete(&models.Server{}, id).Error; err != nil {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("server_id = ?", id).Delete(&models.ProxyPort{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Server{}, id).Error
+	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "ошибка удаления")
 		return
 	}

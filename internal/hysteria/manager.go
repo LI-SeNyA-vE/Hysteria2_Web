@@ -62,6 +62,7 @@ type Manager struct {
 	activePort           int
 	db                   *db.DB
 	logBuf               *logbuf.Buffer
+	applyMu              sync.Mutex // serialize configuration generation and client replacement
 	mu                   sync.Mutex
 	srv                  *supervisor // server-процесс
 	routeClients         []*supervisor
@@ -279,6 +280,13 @@ func (m *Manager) CertSHA256() string {
 // Скачивает бинарь и генерирует сертификат при первом запуске.
 // Run=false означает "не запускай сервер", но каскадный клиент всё равно стартует если задан.
 func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+
+	if err := validateRouteClients(nc); err != nil {
+		return err
+	}
+
 	// Для любого запуска нужен бинарь и сертификат
 	if nc.Port == 0 {
 		nc.Port = m.port
@@ -305,60 +313,42 @@ func (m *Manager) ApplyNodeConfig(ctx context.Context, nc NodeConfig) error {
 	if err != nil {
 		return err
 	}
+	// Prepare every config before stopping any working process.
+	var cascade *supervisor
+	if nc.Cascade != nil {
+		if err := m.buildClientYAML(*nc.Cascade); err != nil {
+			return fmt.Errorf("генерация client.yaml: %w", err)
+		}
+		cascade = newClientSupervisor(m.binaryPath(), m.clientYAMLPath(), m.socksAddr, m.logBuf)
+	}
 	if nc.Run {
 		if err := m.buildServerYAMLFromConfig(nc.Transport, nc.Port, nc.Users, nc.ObfsPassword, nc.MasqueradeURL, nc.StatsSecret, nc.BandwidthUp, nc.BandwidthDown, ob); err != nil {
 			return fmt.Errorf("генерация server.yaml: %w", err)
 		}
-		m.mu.Lock()
-		if m.srv != nil {
-			m.srv.stop()
-		}
-		m.activePort = nc.Port
-		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)
-		srv := m.srv
-		m.mu.Unlock()
-		srv.start()
-	} else {
-		m.mu.Lock()
-		s := m.srv
-		m.srv = nil
-		m.mu.Unlock()
-		if s != nil {
-			s.stop()
-		}
 	}
 
+	// The default SOCKS address may be reused by an entirely different exit.
+	// Stop the previous owner before publishing routes or starting the server.
 	m.mu.Lock()
-	m.currentCascade = ob
-	for _, old := range m.routeClients {
-		old.stop()
+	defer m.mu.Unlock()
+	if m.srv != nil {
+		m.srv.stop()
+		m.srv = nil
+	}
+	m.stopClientsLocked()
+	m.clientSrv = cascade
+	if cascade != nil {
+		cascade.start()
 	}
 	m.routeClients = clients
 	for _, c := range clients {
 		c.start()
 	}
-	m.mu.Unlock()
-	// ── Каскадный клиент (node1 → node2) ─────────────────────────────────────
-	// Запускается независимо от Run: клиент нужен даже когда нет юзеров.
-	if nc.Cascade != nil {
-		if err := m.buildClientYAML(*nc.Cascade); err != nil {
-			return fmt.Errorf("генерация client.yaml: %w", err)
-		}
-		m.mu.Lock()
-		if m.clientSrv != nil {
-			m.clientSrv.stop()
-		}
-		m.clientSrv = newClientSupervisor(m.binaryPath(), m.clientYAMLPath(), m.logBuf)
-		m.mu.Unlock()
-		m.clientSrv.start()
-	} else {
-		m.mu.Lock()
-		cs := m.clientSrv
-		m.clientSrv = nil
-		m.mu.Unlock()
-		if cs != nil {
-			cs.stop()
-		}
+	m.currentCascade = ob
+	if nc.Run {
+		m.activePort = nc.Port
+		m.srv = newSupervisor(m.binaryPath(), m.serverYAMLPath(), m.logBuf)
+		m.srv.start()
 	}
 	return nil
 }

@@ -1,12 +1,14 @@
 import { RefreshStatus } from '@/components/RefreshStatus'
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
-import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal, LayoutList } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { Server, ChevronDown, ChevronUp, Copy, Check, ScrollText, RefreshCw, Upload, Pencil, Terminal, LayoutList, Cable } from 'lucide-react'
 import { getServers, getServerLogs, pushNodeUpdate, updateServerName } from '@/api/servers'
 import { getPanelLogs } from '@/api/logs'
 import { issueNodeInvite } from '@/api/settings'
 import { Input } from '@/components/ui/input'
 import { HYSTERIA_SECTIONS, ServerHysteriaSettings, type HysteriaSection } from '@/components/ServerHysteriaSettings'
+import { ServerProxyPorts } from '@/components/ServerProxyPorts'
 import { LogLine } from '@/components/LogLine'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -58,9 +60,20 @@ export function Servers() {
 
   const isEmpty = servers.length === 0
   const [connectOpen, setConnectOpen] = useState(isEmpty)
-  const [detailServer, setDetailServer] = useState<ServerType | null>(null)
+  const [params, setParams] = useSearchParams()
+  const detailServer = servers.find(s => s.id === Number(params.get('server'))) ?? null
+  const proxyPort = params.get('tab') === 'proxies' ? Number(params.get('port')) || 0 : undefined
   const [logsServer, setLogsServer] = useState<ServerType | null>(null)
   const [updateMsg, setUpdateMsg] = useState('')
+
+  function selectServer(id?: number) {
+    const next = new URLSearchParams(params)
+    if (id) next.set('server', String(id))
+    else next.delete('server')
+    next.delete('tab')
+    next.delete('port')
+    setParams(next, { replace: true })
+  }
 
   const pushMut = useMutation({
     mutationFn: pushNodeUpdate,
@@ -137,7 +150,7 @@ export function Servers() {
               return (
                 <Card key={server.id}
                   className="cursor-pointer hover:ring-1 hover:ring-white/10 transition-all"
-                  onClick={() => setDetailServer(server)}
+                  onClick={() => selectServer(server.id)}
                 >
                   <CardContent className="pt-6">
                     <div className="flex items-start justify-between mb-5">
@@ -181,10 +194,11 @@ export function Servers() {
       </div>
 
       <ServerDetailDialog
-        key={detailServer?.id}
-        server={servers.find(s => s.id === detailServer?.id) ?? null}
-        onClose={() => setDetailServer(null)}
-        onOpenLogs={s => { setDetailServer(null); setLogsServer(s) }}
+        key={`${detailServer?.id}-${proxyPort}`}
+        server={detailServer}
+        initialProxyPort={proxyPort}
+        onClose={() => selectServer()}
+        onOpenLogs={s => { selectServer(); setLogsServer(s) }}
         onRenamed={() => {
           qc.invalidateQueries({ queryKey: ['servers'] })
           qc.invalidateQueries({ queryKey: ['vpn-routes'] })
@@ -198,14 +212,15 @@ export function Servers() {
 // ── ServerDetailDialog ────────────────────────────────────────────────────────
 
 function ServerDetailDialog({
-  server, onClose, onOpenLogs, onRenamed,
+  server, initialProxyPort, onClose, onOpenLogs, onRenamed,
 }: {
   server: ServerType | null
+  initialProxyPort?: number
   onClose: () => void
   onOpenLogs: (s: ServerType) => void
   onRenamed: () => void
 }) {
-  const [section, setSection] = useState<'overview' | HysteriaSection>('overview')
+  const [section, setSection] = useState<'overview' | 'proxies' | HysteriaSection>(initialProxyPort === undefined ? 'overview' : 'proxies')
   const [editName, setEditName] = useState(server?.displayName ?? '')
   const [nameSaved, setNameSaved] = useState(false)
 
@@ -220,6 +235,11 @@ function ServerDetailDialog({
 
   if (!server) return null
 
+  const sections = [
+    { id: 'overview', label: 'Обзор', icon: LayoutList },
+    { id: 'proxies', label: 'Порты прокси', icon: Cable },
+    ...(server.role === 'main' ? [] : HYSTERIA_SECTIONS),
+  ] as const
 
   return (
     <Dialog
@@ -229,27 +249,30 @@ function ServerDetailDialog({
       description={`${ROLE_RU[server.role]} · ${server.publicIp}`}
       className="max-w-[920px] max-h-[90dvh] overflow-y-auto md:h-[min(760px,90dvh)]"
     >
-      <div className="mb-3 flex justify-end"><RefreshStatus sources={['servers', 'hysteria-status', 'server-acme', 'certificate-dns']} /></div>
-      <div className={cn('grid gap-5', server.role !== 'main' && 'md:grid-cols-[174px_minmax(0,1fr)] md:gap-7')}>
-        {server.role !== 'main' && (
-          <nav aria-label="Разделы сервера" className="flex min-w-0 gap-1 overflow-x-auto border-b border-white/10 pb-2 md:sticky md:top-2 md:flex-col md:self-start md:overflow-visible md:border-b-0 md:border-r md:pb-0 md:pr-3">
-            {([{ id: 'overview', label: 'Обзор', icon: LayoutList }, ...HYSTERIA_SECTIONS] as const).map(item => (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={section === item.id ? 'true' : undefined}
-                onClick={() => setSection(item.id)}
-                className={cn('flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                  section === item.id ? 'bg-accent/15 text-[#c5bcff]' : 'text-sub hover:bg-white/[0.05] hover:text-text')}
-              >
-                <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        )}
+      <div className="mb-3 flex justify-end">
+        {section === 'proxies'
+          ? <RefreshStatus sources={['servers', 'proxies', 'proxy-ports']} probe />
+          : <RefreshStatus sources={['servers', 'hysteria-status', 'server-acme', 'certificate-dns']} />}
+      </div>
+      <div className="grid gap-5 md:grid-cols-[174px_minmax(0,1fr)] md:gap-7">
+        <nav aria-label="Разделы сервера" className="flex min-w-0 gap-1 overflow-x-auto border-b border-white/10 pb-2 md:sticky md:top-2 md:flex-col md:self-start md:overflow-visible md:border-b-0 md:border-r md:pb-0 md:pr-3">
+          {sections.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={section === item.id ? 'true' : undefined}
+              onClick={() => setSection(item.id)}
+              className={cn('flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                section === item.id ? 'bg-accent/15 text-[#c5bcff]' : 'text-sub hover:bg-white/[0.05] hover:text-text')}
+            >
+              <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
         <div className="min-w-0">
-          {server.role !== 'main' && <ServerHysteriaSettings server={server} section={section} />}
+          {server.role !== 'main' && <ServerHysteriaSettings server={server} section={section === 'proxies' ? 'overview' : section} />}
+          {section === 'proxies' && <ServerProxyPorts server={server} initialPort={initialProxyPort} />}
           {section === 'overview' && (
             <div className="space-y-5">
               {/* Переименование */}

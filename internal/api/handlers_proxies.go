@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/9seconds/mtg/v2/mtglib"
@@ -19,9 +18,6 @@ import (
 	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
-
-// Main is the single writer for ports and route bindings.
-var proxyWrite sync.Mutex
 
 type proxyView struct {
 	models.AppProxy
@@ -63,10 +59,17 @@ func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 		servers[n.ID] = n
 	}
 	result := make([]proxyView, 0, len(rows))
+	httpsHosts := map[uint]string{}
 	now := time.Now()
 	for _, p := range rows {
 		node := servers[p.ServerID]
-		host := s.proxyHost(node, p.Kind)
+		host, cached := httpsHosts[p.ServerID]
+		if p.Kind != "https" || !cached {
+			host = s.proxyHost(node, p.Kind)
+			if p.Kind == "https" {
+				httpsHosts[p.ServerID] = host
+			}
+		}
 		switch {
 		case p.StopReason(now) != "":
 			p.State = p.StopReason(now)
@@ -83,8 +86,6 @@ func (s *Server) listProxies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
-	proxyWrite.Lock()
-	defer proxyWrite.Unlock()
 	var in struct {
 		AutoFirewall              *bool
 		Name, Kind                string
@@ -95,6 +96,8 @@ func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Проверьте название, порт, срок и лимит")
 		return
 	}
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
 	var node models.Server
 	if s.db.First(&node, in.ServerID).Error != nil {
 		writeErr(w, 404, "Сервер не найден")
@@ -104,15 +107,8 @@ func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Обновите агент ноды и проверьте подключение к Main по HTTPS с индивидуальным ключом")
 		return
 	}
-	shared := node.Name == "main" || node.SharedProxies
-	if in.RouteID != 0 {
-		var route models.VPNRoute
-		if !shared || !node.CanRoute() || s.db.First(&route, in.RouteID).Error != nil || route.EntryID != node.ID || route.ExitID != in.ExitID {
-			writeErr(w, 409, "Проверьте маршрут и версию агента входного сервера")
-			return
-		}
-	} else if in.ExitID != 0 {
-		writeErr(w, 400, "Укажите маршрут")
+	if !s.validProxyRoute(node, in.RouteID, in.ExitID) {
+		writeErr(w, 409, "Проверьте вход, выход и версию агента выбранного маршрута")
 		return
 	}
 	if s.proxyHost(node, in.Kind) == "" {
@@ -138,34 +134,7 @@ func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 		expiry := time.Now().UTC().AddDate(0, 0, in.Days)
 		p.Expires = &expiry
 	}
-	var rows []models.AppProxy
-	if s.db.Select("port", "kind", "auto_firewall").Where("server_id=?", node.ID).Order("id").Find(&rows).Error != nil || len(rows) >= 64 {
-		writeErr(w, 409, "Не удалось выделить порт. Максимум 64 прокси на сервер")
-		return
-	}
-	defaultPort := map[string]int{"mtproto": 8443, "socks5": 1080, "http": 3128, "https": 9443}[p.Kind]
-	compatible := false
-	reserved := map[int]bool{}
-	for _, row := range rows {
-		reserved[row.Port] = true
-		if shared && row.Kind == p.Kind && (p.Port == 0 || p.Port == row.Port) && (in.AutoFirewall == nil || p.AutoFirewall == row.AutoFirewall) {
-			compatible = true
-			p.Port = row.Port
-			p.AutoFirewall = row.AutoFirewall
-			break
-		}
-	}
-	if p.Port == 0 {
-		p.Port = defaultPort
-		for reserved[p.Port] {
-			p.Port++
-		}
-	} else if reserved[p.Port] && !compatible {
-		next := defaultPort
-		for reserved[next] {
-			next++
-		}
-		writeJSON(w, 409, map[string]any{"message": "Порт занят другим типом прокси или настройками фаервола", "suggestedPort": next})
+	if !s.assignPort(w, node, &p, in.AutoFirewall) {
 		return
 	}
 	if s.db.Session(&gorm.Session{Logger: logger.Discard}).Create(&p).Error != nil {
@@ -173,6 +142,70 @@ func (s *Server) createProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, map[string]uint{"id": p.ID})
+}
+
+func (s *Server) validProxyRoute(node models.Server, routeID, exitID uint) bool {
+	if routeID == 0 {
+		return exitID == 0
+	}
+	var route models.VPNRoute
+	if !node.CanRoute() || node.Name != "main" && !node.SharedProxies ||
+		s.db.First(&route, routeID).Error != nil || route.EntryID != node.ID || route.ExitID != exitID {
+		return false
+	}
+	var exit models.Server
+	return exitID == 0 || s.db.First(&exit, exitID).Error == nil && toServerDTO(exit).ExitReady
+}
+
+// Edit one access without changing its address, credentials or traffic counters.
+func (s *Server) editProxy(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name                      string
+		RouteID, ExitID, Revision *uint
+		LimitGB                   *int
+		Expires                   json.RawMessage
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	var expiry *time.Time
+	if dec.Decode(&in) != nil || in.Revision == nil || in.RouteID == nil || in.ExitID == nil ||
+		in.LimitGB == nil || *in.LimitGB < 0 || *in.LimitGB > 1000000 ||
+		strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 80 ||
+		json.Unmarshal(in.Expires, &expiry) != nil || expiry != nil && (expiry.Year() < 1 || expiry.Year() > 9999) {
+		writeErr(w, 400, "Проверьте название, маршрут, лимит и срок действия")
+		return
+	}
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
+	p, ok := s.findProxy(w, r)
+	if !ok {
+		return
+	}
+	if p.Revision != *in.Revision {
+		writeErr(w, 409, "Доступ уже изменён. Откройте настройки заново")
+		return
+	}
+	var node models.Server
+	if s.db.First(&node, p.ServerID).Error != nil || node.Name != "main" && (!node.ProxyEdits || node.NodeKeyHash == "") {
+		writeErr(w, 409, "Для редактирования обновите агент сервера")
+		return
+	}
+	if !s.validProxyRoute(node, *in.RouteID, *in.ExitID) {
+		writeErr(w, 409, "Выберите доступный маршрут с тем же входным сервером")
+		return
+	}
+	updates := pendingProxy()
+	updates["name"], updates["limit"] = strings.TrimSpace(in.Name), int64(*in.LimitGB)<<30
+	updates["route_id"], updates["exit_id"], updates["revision"] = *in.RouteID, *in.ExitID, p.Revision+1
+	updates["expires"] = nil
+	if expiry != nil {
+		updates["expires"] = expiry.UTC()
+	}
+	if err := s.db.Model(&p).Updates(updates).Error; err != nil {
+		writeErr(w, 500, "Не удалось сохранить доступ")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) findProxy(w http.ResponseWriter, r *http.Request) (models.AppProxy, bool) {
@@ -203,8 +236,18 @@ func (s *Server) proxyAccess(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, proxyView{p, host})
 }
 func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
-	proxyWrite.Lock()
-	defer proxyWrite.Unlock()
+	var in struct {
+		AutoFirewall *bool
+		GroupSize    int
+		Enabled      *bool
+		Port         int
+	}
+	if r.Method != http.MethodDelete && json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil {
+		writeErr(w, 400, "Неверный запрос")
+		return
+	}
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
 	p, ok := s.findProxy(w, r)
 	if !ok {
 		return
@@ -213,52 +256,29 @@ func (s *Server) changeProxy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		err = s.db.Delete(&p).Error
 	} else {
-		var in struct {
-			AutoFirewall *bool
-			GroupSize    int
-			Enabled      *bool
-			Port         int
-		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil {
-			writeErr(w, 400, "Неверный запрос")
+		if in.Enabled == nil {
+			// Keep older panels working through the same port group validation.
+			if in.Port == 0 && in.AutoFirewall == nil {
+				writeErr(w, 400, "Проверьте параметры прокси")
+				return
+			}
+			settings := models.ProxyPort{ServerID: p.ServerID, Kind: p.Kind, Port: p.Port, AutoFirewall: p.AutoFirewall}
+			if in.Port != 0 {
+				settings.Port = in.Port
+			}
+			if in.AutoFirewall != nil {
+				settings.AutoFirewall = *in.AutoFirewall
+			}
+			s.writeProxyPort(w, settings, p.Port, max(1, in.GroupSize))
 			return
 		}
-		updates := map[string]any{"state": "pending", "alternative": 0, "reported": nil, "firewall": "", "checked": nil, "reachable": false}
-		switch {
-		case in.AutoFirewall != nil && in.Enabled == nil && in.Port == 0:
-			updates["auto_firewall"] = *in.AutoFirewall
-		case in.AutoFirewall == nil && in.Enabled != nil && in.Port == 0:
-			updates["enabled"] = *in.Enabled
-		case in.Enabled == nil && (p.State == "busy" || !p.Enabled) && in.Port >= 1024 && in.Port <= 65535:
-			updates["port"] = in.Port
-			if in.AutoFirewall != nil {
-				updates["auto_firewall"] = *in.AutoFirewall
-			}
-		default:
+		if in.Port != 0 || in.AutoFirewall != nil {
 			writeErr(w, 400, "Проверьте параметры прокси")
 			return
 		}
-		target := s.db.Model(&p)
-		if in.Enabled == nil {
-			var count int64
-			if s.db.Model(&models.AppProxy{}).Where("server_id=? AND port=? AND id<>?", p.ServerID, p.Port, p.ID).Count(&count).Error != nil || count+1 != int64(max(1, in.GroupSize)) {
-				writeErr(w, 409, "Состав общего порта изменился. Откройте настройки заново")
-				return
-			}
-			if count > 0 {
-				target = s.db.Model(&models.AppProxy{}).Where("server_id=? AND port=?", p.ServerID, p.Port)
-				var active int64
-				if in.Port != 0 && (s.db.Model(&models.AppProxy{}).Where("server_id=? AND port=? AND enabled=? AND state<>?", p.ServerID, p.Port, true, "busy").Count(&active).Error != nil || active > 0) {
-					writeErr(w, 409, "Сначала отключите все доступы на этом порту")
-					return
-				}
-			}
-			if in.Port != 0 && (s.db.Model(&models.AppProxy{}).Where("server_id=? AND port=? AND id<>?", p.ServerID, in.Port, p.ID).Count(&count).Error != nil || count != 0) {
-				writeErr(w, 409, "Порт уже назначен")
-				return
-			}
-		}
-		err = target.Updates(updates).Error
+		updates := pendingProxy()
+		updates["enabled"] = *in.Enabled
+		err = s.db.Model(&p).Updates(updates).Error
 	}
 	if err != nil {
 		writeErr(w, 409, "Не удалось изменить прокси. Проверьте порт")

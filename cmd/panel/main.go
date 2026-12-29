@@ -151,6 +151,8 @@ func main() {
 		routeSOCKS = mgr.RouteSOCKS
 	}
 	proxies := appproxy.New(ctx, proxyCert, routeSOCKS)
+	// Reserve before the first sync: the panel and cascade listeners can start later.
+	proxies.ReserveTCP(proxyServicePorts(cfg)...)
 	firewallDone := make(chan struct{})
 	go func() { defer close(firewallDone); proxies.RunFirewall(cfg.DataDir, cfg.Firewall == "off") }()
 	if cfg.IsNode() && mgr != nil {
@@ -252,6 +254,28 @@ func main() {
 	case <-time.After(25 * time.Second):
 		log.Print("Очистка правил прокси продолжится при следующем запуске")
 	}
+}
+
+func proxyServicePorts(cfg *config.Config) []int {
+	var ports []int
+	addListener := func(addr string) {
+		if _, service, err := net.SplitHostPort(addr); err == nil {
+			if p, err := net.LookupPort("tcp", service); err == nil {
+				ports = append(ports, p)
+			}
+		}
+	}
+	addListener(cfg.HTTPAddr)
+	if cfg.RunsHysteria() || cfg.Hy2.TLSCert != "" {
+		addListener(cfg.SubscriptionHTTPSAddr())
+	}
+	if cfg.RunsHysteria() {
+		ports = append(ports, cfg.Hy2.StatsPort)
+		if cfg.Role != models.RoleNode2 {
+			ports = append(ports, cfg.Hy2.SocksPort)
+		}
+	}
+	return ports
 }
 
 func registerSelf(d *db.DB, cfg *config.Config, mgr *hysteria.Manager) {

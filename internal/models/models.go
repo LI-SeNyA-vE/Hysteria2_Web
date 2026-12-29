@@ -25,6 +25,7 @@ type NodeInvite struct {
 
 // Server — узел сети (сама панель либо зарегистрировавшаяся нода).
 type Server struct {
+	ProxyEdits       bool
 	SharedProxies    bool
 	SupportsProxies  bool
 	SupportsRoutes   bool

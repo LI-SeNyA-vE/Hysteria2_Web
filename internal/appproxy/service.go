@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/9seconds/mtg/v2/mtglib"
@@ -19,6 +20,7 @@ import (
 )
 
 type Report struct {
+	Revision    uint   `json:"revision,omitempty"`
 	Firewall    string `json:"firewall,omitempty"`
 	ID          uint   `json:"id"`
 	Port        int    `json:"port"`
@@ -29,6 +31,8 @@ type Report struct {
 type Manager struct {
 	route       func(uint, uint) string
 	endpoints   map[int]*endpoint
+	reserved    map[int]bool
+	firewall    map[int]string
 	firewallOff bool
 	ctx         context.Context
 	mu          sync.Mutex
@@ -37,10 +41,10 @@ type Manager struct {
 	cert        func() (*tls.Certificate, error)
 }
 type task struct {
-	firewall      string
 	cfg           models.AppProxy
 	ctx           context.Context
 	cancel        context.CancelFunc
+	budget        sync.Mutex // Serialize limit edits with byte reservations.
 	used          atomic.Int64
 	endpoint      *endpoint
 	route         func(uint, uint) string
@@ -82,6 +86,19 @@ func New(ctx context.Context, cert func() (*tls.Certificate, error), routes ...f
 	return m
 }
 
+// ReserveTCP excludes the panel's own listeners, including dormant services.
+// Call before the first Apply.
+func (m *Manager) ReserveTCP(ports ...int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reserved == nil {
+		m.reserved = make(map[int]bool)
+	}
+	for _, port := range ports {
+		m.reserved[port] = true
+	}
+}
+
 func (t *task) reason(now time.Time) string {
 	cfg := t.cfg
 	cfg.Used = t.used.Load()
@@ -114,7 +131,7 @@ func (m *Manager) Reports() []Report {
 	defer m.mu.Unlock()
 	out := make([]Report, 0, len(m.tasks))
 	for id, t := range m.tasks {
-		state := t.firewall
+		state := m.firewall[t.cfg.Port]
 		if !t.cfg.AutoFirewall || m.firewallOff {
 			state = "manual"
 		} else if state == "" {
@@ -124,38 +141,52 @@ func (m *Manager) Reports() []Report {
 		if status == "running" && t.cfg.ExitID != 0 && (t.route == nil || t.route(t.cfg.RouteID, t.cfg.ExitID) == "") {
 			status = "route"
 		}
-		out = append(out, Report{Firewall: state, ID: id, Port: t.cfg.Port, Used: t.used.Load(), State: status, Alternative: t.alternative})
+		out = append(out, Report{
+			ID: id, Revision: t.cfg.Revision, Port: t.cfg.Port, Used: t.used.Load(),
+			Firewall: state, State: status, Alternative: t.alternative,
+		})
 	}
 	return out
 }
 
 // A lease prevents a disconnected node from serving revoked credentials indefinitely.
 func (m *Manager) Apply(list []models.AppProxy) {
+	if runtime.GOOS != "linux" {
+		m.apply(list, nil)
+		return
+	}
+	m.apply(list, m.start)
+}
+
+func (m *Manager) apply(list []models.AppProxy, start func(*task) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ctx.Err() != nil {
 		list = nil
 	}
-	m.lease = time.Now().Add(90 * time.Second)
+	now := time.Now()
+	m.lease = now.Add(90 * time.Second)
 	next := make(map[uint]models.AppProxy)
+	taken := make(map[int]bool)
 	for _, p := range list {
 		next[p.ID] = p
+		taken[p.Port] = true
 	}
 	for id, t := range m.tasks {
 		p, ok := next[id]
-		if ok && t.cfg.AutoFirewall != p.AutoFirewall {
-			t.cfg.AutoFirewall = p.AutoFirewall
-			t.firewall = ""
+		if ok && t.keep(p, now) {
+			continue
 		}
-		if !ok || (t.state == "running" && t.ctx.Err() != nil) || !p.Enabled || p.Port != t.cfg.Port || p.Secret != t.cfg.Secret || p.Kind != t.cfg.Kind || p.RouteID != t.cfg.RouteID || p.ExitID != t.cfg.ExitID || t.state == "offline" || t.state == "busy" || t.state == "error" {
+		if t.state == "running" {
 			t.stop("disabled")
-			delete(m.tasks, id)
-			if ok {
-				p.Used = max(p.Used, t.used.Load())
-				next[id] = p
-			}
+		}
+		delete(m.tasks, id)
+		if ok {
+			p.Used = max(p.Used, t.used.Load())
+			next[id] = p
 		}
 	}
+	busy := make(map[int]int)
 	for id, p := range next {
 		if m.tasks[id] != nil || !p.Enabled {
 			continue
@@ -168,19 +199,74 @@ func (m *Manager) Apply(list []models.AppProxy) {
 			t.stop(reason)
 			continue
 		}
-		if runtime.GOOS != "linux" {
+		if start == nil {
 			t.stop("linux")
 			continue
 		}
-		if err := m.start(t); err != nil {
+		if alternative, ok := busy[p.Port]; ok {
+			t.alternative = alternative
+			t.stop("busy")
+			continue
+		}
+		if err := start(t); err != nil {
 			if errors.Is(err, errPort) {
-				t.alternative, _ = portcheck.Suggest("tcp", "", p.Port)
+				t.alternative = m.suggestTCP(p.Port, taken)
+				busy[p.Port] = t.alternative
+				taken[t.alternative] = true
 				t.stop("busy")
 			} else {
 				t.stop("error")
 			}
 		}
 	}
+}
+
+// Called with Manager.mu held. Live edits keep connections and the local
+// counter. A renewed account needs a fresh context after stop cancelled it.
+func (t *task) keep(p models.AppProxy, now time.Time) bool {
+	if !p.Enabled || p.Port != t.cfg.Port || p.Kind != t.cfg.Kind || p.Login != t.cfg.Login ||
+		p.Secret != t.cfg.Secret || p.RouteID != t.cfg.RouteID || p.ExitID != t.cfg.ExitID {
+		return false
+	}
+	t.cfg.Revision = p.Revision
+	t.cfg.AutoFirewall = p.AutoFirewall
+	t.cfg.Expires = p.Expires
+	t.budget.Lock()
+	t.cfg.Limit = p.Limit
+	t.budget.Unlock()
+	if reason := t.reason(now); reason != "" {
+		if t.state == "running" {
+			t.stop(reason)
+		} else {
+			t.state = reason
+			t.alternative = 0
+		}
+		return true
+	}
+	return t.state == "linux" || (t.state == "running" && t.ctx.Err() == nil)
+}
+
+// Check the node's TCP stack as well as ports assigned in this sync.
+func (m *Manager) suggestTCP(port int, taken map[int]bool) int {
+	for range 100 {
+		port++
+		if port > 65535 {
+			port = 1024
+		}
+		if m.reserved[port] || taken[port] {
+			continue
+		}
+		ln, err := portcheck.Bind("tcp", "", port)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		if err != nil {
+			return 0
+		}
+		ln.Close()
+		return port
+	}
+	return 0
 }
 
 var errPort = errors.New("port unavailable")
@@ -197,6 +283,9 @@ func (m *Manager) start(t *task) error {
 	p := t.cfg
 	if p.Port < 1024 || p.Port > 65535 || p.Secret == "" {
 		return errors.New("invalid proxy")
+	}
+	if m.reserved[p.Port] {
+		return errPort
 	}
 	switch p.Kind {
 	case "mtproto":
@@ -223,8 +312,11 @@ func (m *Manager) start(t *task) error {
 	e := m.endpoints[p.Port]
 	if e == nil {
 		ln, err := net.Listen("tcp", ":"+strconv.Itoa(p.Port))
-		if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
 			return errPort
+		}
+		if err != nil {
+			return err
 		}
 		if p.Kind == "https" {
 			ln = tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return m.cert() }})
@@ -283,15 +375,13 @@ type meter struct {
 }
 
 func (m meter) claim(n int) int {
-	for {
-		used := m.t.used.Load()
-		if limit := m.t.cfg.Limit; limit > 0 {
-			n = min(n, int(max(int64(0), limit-used)))
-		}
-		if m.t.used.CompareAndSwap(used, used+int64(n)) {
-			return n
-		}
+	m.t.budget.Lock()
+	defer m.t.budget.Unlock()
+	if limit := m.t.cfg.Limit; limit > 0 {
+		n = min(n, int(max(int64(0), limit-m.t.used.Load())))
 	}
+	m.t.used.Add(int64(n))
+	return n
 }
 func (m meter) Read(b []byte) (int, error) {
 	n, err := m.Conn.Read(b)

@@ -2,8 +2,20 @@ package models
 
 import "time"
 
+// ProxyPort stores administrator defaults even before the first access is
+// created. Port zero requests allocation on the first successful bind.
+type ProxyPort struct {
+	ServerID     uint   `json:"serverId" gorm:"primaryKey;autoIncrement:false"`
+	Kind         string `json:"kind" gorm:"primaryKey"`
+	Port         int    `json:"port"`
+	AutoFirewall bool   `json:"autoFirewall"`
+}
+
 // AppProxy is independent of VPN users and their credentials.
 type AppProxy struct {
+	// Only newly allocated, never published ports may move automatically.
+	PortRetries  int        `json:"-" gorm:"default:0"`
+	Revision     uint       `json:"revision,omitempty" gorm:"default:0"`
 	AutoFirewall bool       `json:"autoFirewall" gorm:"default:false"`
 	Firewall     string     `json:"firewall,omitempty"`
 	Checked      *time.Time `json:"checked,omitempty"`

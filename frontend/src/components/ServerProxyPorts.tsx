@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ApiError } from '@/api/client'
+import { getProxies, getProxyPorts, protocols, saveProxyPort, type Protocol, type ProxyInfo, type ProxyPort } from '@/api/proxies'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
+import type { Server } from '@/types'
+
+type PortRow = ProxyPort & { group: ProxyInfo[] }
+
+function portRows(server: Server, proxies: ProxyInfo[], defaults: ProxyPort[]): PortRow[] {
+  // Older servers can have several ports for one protocol. Keep each group separate.
+  const groups = new Map<number, PortRow>()
+  for (const p of proxies) {
+    if (p.serverId !== server.id) continue
+    const row = groups.get(p.port)
+    if (row) row.group.push(p)
+    else groups.set(p.port, { serverId: server.id, kind: p.kind, port: p.port, autoFirewall: p.autoFirewall, group: [p] })
+  }
+  const rows: PortRow[] = []
+  for (const kind of Object.keys(protocols) as Protocol[]) {
+    if (kind === 'https' && server.name !== 'main') continue
+    const existing = [...groups.values()].filter(row => row.kind === kind)
+    if (existing.length) {
+      rows.push(...existing.sort((a, b) => a.port - b.port))
+    } else {
+      const preset = defaults.find(p => p.serverId === server.id && p.kind === kind)
+      rows.push({ serverId: server.id, kind, port: preset?.port ?? 0, autoFirewall: preset?.autoFirewall ?? true, group: [] })
+    }
+  }
+  return rows
+}
+
+const plural = new Intl.PluralRules('ru')
+function accessCount(count: number) {
+  switch (plural.select(count)) {
+    case 'one': return count + ' доступ'
+    case 'few': return count + ' доступа'
+    default: return count + ' доступов'
+  }
+}
+
+export function ServerProxyPorts({ server, initialPort }: { server: Server, initialPort?: number }) {
+  const proxies = useQuery({ queryKey: ['proxies'], queryFn: getProxies, refetchInterval: 5000 })
+  const defaults = useQuery({ queryKey: ['proxy-ports'], queryFn: getProxyPorts })
+  const [opened, setOpened] = useState<number | Protocol | undefined>(initialPort)
+  const [saved, setSaved] = useState<Protocol>()
+  const error = proxies.error ?? defaults.error
+  if (error) return <p role="alert" className="text-sm text-danger">{error.message}</p>
+  if (!proxies.data || !defaults.data) return <p className="text-sm text-sub">Загружаем порты…</p>
+
+  const rows = portRows(server, proxies.data, defaults.data)
+  return (
+    <div>
+      <header className="mb-5">
+        <h3 className="text-[20px] font-semibold tracking-tight text-text">Порты прокси</h3>
+        <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-sub">
+          Доступы одного протокола могут использовать общий TCP-порт. Без доступов панель сохраняет настройки и не открывает порт.
+        </p>
+      </header>
+      <div className="divide-y divide-white/10 rounded-xl border border-white/10">
+        {rows.map(row => {
+          const id = row.port || row.kind
+          const open = opened === id
+          const busy = row.group.some(p => p.state === 'busy')
+          return (
+            <div key={id}>
+              <button type="button" aria-expanded={open} onClick={() => {
+                setSaved(undefined)
+                setOpened(open ? undefined : id)
+              }} className={cn(
+                'grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 px-3 py-3.5 text-left text-[13px] sm:grid-cols-[minmax(0,1fr)_7rem_6.5rem_auto] sm:px-4',
+                open ? 'bg-accent/10 text-[#c5bcff]' : 'text-text hover:bg-white/[.04]',
+              )}>
+                <span className="font-medium">{protocols[row.kind]}</span>
+                <span className={cn('tabular-nums', busy && 'text-warning')}>
+                  {row.port ? 'TCP ' + row.port : 'Авто'}
+                  {busy && <span className="block text-xs">Порт занят</span>}
+                </span>
+                <span className="col-span-2 row-start-2 text-sub tabular-nums sm:col-span-1 sm:row-auto">{accessCount(row.group.length)}</span>
+                <ChevronDown aria-hidden="true" size={16} className={cn('col-start-3 row-span-2 row-start-1 sm:col-start-4 sm:row-span-1', open && 'rotate-180')} />
+              </button>
+              {open && (!row.group.length && server.name !== 'main' && !server.sharedProxies
+                ? <p className="px-4 py-3 text-[13px] text-warning">Чтобы настроить порт до выдачи первого доступа, обновите агент ноды.</p>
+                : <PortSettings row={row} close={() => setOpened(undefined)} saved={() => {
+                    setSaved(row.kind)
+                    setOpened(current => current === id ? undefined : current)
+                  }} />)}
+            </div>
+          )
+        })}
+      </div>
+      {saved && <p role="status" className="mt-3 text-[13px] text-success">Настройки {protocols[saved]} сохранены</p>}
+    </div>
+  )
+}
+
+function PortSettings({ row, close, saved }: { row: PortRow, close: () => void, saved: () => void }) {
+  const qc = useQueryClient()
+  const [port, setPort] = useState(row.port ? String(row.port) : '')
+  const [auto, setAuto] = useState(row.autoFirewall)
+  const [groupSize] = useState(row.group.length)
+  const changedGroup = groupSize !== row.group.length
+  const locked = row.group.some(p => p.enabled && !['busy', 'expired', 'limit', 'disabled'].includes(p.state))
+  const nextPort = locked ? row.port : Number(port)
+  const dirty = nextPort !== row.port || auto !== row.autoFirewall
+  const save = useMutation({
+    mutationFn: saveProxyPort,
+    onSuccess: saved,
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['proxies'] }),
+      qc.invalidateQueries({ queryKey: ['proxy-ports'] }),
+    ]),
+  })
+  const alternative = (save.error instanceof ApiError && save.error.suggestedPort)
+    || row.group.find(p => p.state === 'busy' && p.alternative)?.alternative
+
+  function changePort(value: string) {
+    setPort(value)
+    save.reset()
+  }
+
+  return (
+    <form className="grid gap-4 px-3 py-4 text-[13px] text-sub sm:px-4" onSubmit={e => {
+      e.preventDefault()
+      if (!dirty || changedGroup || save.isPending) return
+      save.mutate({
+        serverId: row.serverId, kind: row.kind, port: nextPort, autoFirewall: auto,
+        previousPort: groupSize ? row.port : 0, groupSize,
+      })
+    }}>
+      {groupSize > 1 && <p className="text-warning">Изменения затронут все доступы на этом порту ({groupSize}).</p>}
+      <div>
+        <Input id="proxy-port" type="number" label="Порт TCP" min={1024} max={65535}
+          required={groupSize > 0} placeholder="Авто" value={locked ? row.port : port}
+          disabled={locked || save.isPending} onChange={e => changePort(e.target.value)} />
+        <p className="mt-2">{locked
+          ? <>Для смены порта отключите активные доступы в разделе <Link to="/proxies" className="text-indigo-300 hover:underline">«Прокси»</Link>.</>
+          : groupSize ? 'После смены порта обновите настройки в приложениях.' : 'Оставьте поле пустым для автоматического выбора порта.'}</p>
+        {!locked && !!alternative && nextPort !== alternative && (
+          <Button className="mt-2" size="sm" type="button" variant="outline" disabled={save.isPending}
+            onClick={() => changePort(String(alternative))}>Выбрать TCP {alternative}</Button>
+        )}
+      </div>
+      <div className="border-t border-white/10 pt-4">
+        <div className="flex items-center justify-between gap-3 text-text">
+          Настраивать фаервол автоматически
+          <Switch className="shrink-0" label="Настраивать фаервол автоматически" checked={auto}
+            disabled={save.isPending} onCheckedChange={setAuto} />
+        </div>
+        <p className="mt-2">{auto
+          ? 'Панель разрешит подключения со всех IP в активном UFW или firewalld и уберёт своё правило после остановки последнего доступа. Ограничения хостинга сохраняются.'
+          : 'Панель уберёт своё правило. Для подключения откройте порт вручную.'}</p>
+      </div>
+      {changedGroup && <p role="alert" className="text-warning">Состав группы изменился. Откройте настройки заново.</p>}
+      {save.error && <p role="alert" className="text-danger">{save.error.message}</p>}
+      <div className="flex justify-end gap-3">
+        <Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={close}>Отмена</Button>
+        <Button type="submit" size="sm" loading={save.isPending} disabled={!dirty || changedGroup || save.isPending}>Сохранить</Button>
+      </div>
+    </form>
+  )
+}

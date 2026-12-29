@@ -13,6 +13,7 @@ const GiB = 1 << 30
 
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
+	ProxyEdits       bool    `json:"proxyEdits"`
 	ConnectionStatus string  `json:"connectionStatus"`
 	SharedProxies    bool    `json:"sharedProxies"`
 	SupportsProxies  bool    `json:"supportsProxies"`
@@ -58,6 +59,7 @@ func toServerDTO(s models.Server) serverDTO {
 		lastSeen = &t
 	}
 	return serverDTO{
+		ProxyEdits:       s.Name == "main" || s.ProxyEdits,
 		ConnectionStatus: connectionStatus(s, time.Now()),
 		SharedProxies:    s.Name == "main" || s.SharedProxies,
 		SupportsProxies:  s.Name == "main" || s.SupportsProxies,

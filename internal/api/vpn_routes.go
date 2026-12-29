@@ -22,8 +22,6 @@ func (s *Server) listVPNRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
-	proxyWrite.Lock()
-	defer proxyWrite.Unlock()
 	var in struct {
 		ID       uint   `json:"id"`
 		AutoName *bool  `json:"autoName"`
@@ -36,6 +34,8 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "Укажите вход и выход")
 		return
 	}
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
 	name := strings.TrimSpace(in.Name)
 	var entry models.Server
 	if s.db.First(&entry, in.EntryID).Error != nil || !entry.CanRoute() {
@@ -76,7 +76,7 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	if v.EntryID != in.EntryID || v.ExitID != *in.ExitID {
 		if v.ID != 0 && s.proxyUsesRoute(v.ID) {
-			writeErr(w, 409, "Маршрут используется прокси. Сначала удалите связанные доступы")
+			writeErr(w, 409, "Маршрут используется прокси. Выберите другой маршрут в настройках этих доступов")
 			return
 		}
 		v.Secret = rand.Text()
@@ -94,8 +94,8 @@ func (s *Server) saveVPNRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteVPNRoute(w http.ResponseWriter, r *http.Request) {
-	proxyWrite.Lock()
-	defer proxyWrite.Unlock()
+	s.db.ProxyMu.Lock()
+	defer s.db.ProxyMu.Unlock()
 	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id == 0 {
 		writeErr(w, 400, "Проверьте маршрут")

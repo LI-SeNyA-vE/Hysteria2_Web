@@ -65,10 +65,13 @@ func (s *Server) panelHandler(public bool) http.Handler {
 		r.Put("/api/password", limitLogin(s.handleChangePassword))
 
 		r.Get("/api/proxies", s.listProxies)
+		r.Get("/api/proxy-ports", s.listProxyPorts)
+		r.Put("/api/servers/{id}/proxy-ports", s.saveProxyPort)
 		r.Post("/api/proxies", s.createProxy)
 		r.Post("/api/proxies/refresh", s.refreshProxies)
 		r.Get("/api/proxies/{id}/access", s.proxyAccess)
 		r.Patch("/api/proxies/{id}", s.changeProxy)
+		r.Put("/api/proxies/{id}", s.editProxy)
 		r.Delete("/api/proxies/{id}", s.changeProxy)
 		r.Get("/api/users", s.handleListUsers)
 		r.Get("/api/users/{id}/connection", s.handleGetUserConnection)

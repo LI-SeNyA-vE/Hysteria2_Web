@@ -2,7 +2,6 @@ import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { Login } from '@/pages/Login'
 import { Dashboard } from '@/pages/Dashboard'
-import { Servers } from '@/pages/Servers'
 import { Users } from '@/pages/Users'
 import { Subscriptions } from '@/pages/Subscriptions'
 import { Cascade } from '@/pages/Cascade'
@@ -14,7 +13,7 @@ const router = createBrowserRouter([
     element: <AppLayout />,
     children: [
       { index: true,                  element: <Dashboard />    },
-      { path: 'servers',              element: <Servers />      },
+      { path: 'servers',              lazy: async () => ({ Component: (await import('@/pages/Servers')).Servers })      },
       { path: 'proxies',              lazy: async () => ({ Component: (await import('@/pages/Proxies')).Proxies })      },
       { path: 'users',                element: <Users />        },
       { path: 'subscriptions',        element: <Subscriptions /> },

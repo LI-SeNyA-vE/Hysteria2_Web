@@ -111,6 +111,7 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 		"last_seen_at":      &now,
 		"hy2_running":       req.Running,
 		"shared_proxies":    req.SharedProxies && req.KeyHash != "",
+		"proxy_edits":       req.ProxyEdits && req.SharedProxies && req.KeyHash != "",
 		"supports_proxies":  req.SupportsProxies && req.KeyHash != "",
 		"supports_routes":   req.SupportsRoutes,
 		"supports_profiles": req.SupportsProfiles,
@@ -231,7 +232,9 @@ func (r *Registry) buildDesiredConfig(role, serverName string) DesiredNodeConfig
 		hasVPN := len(users) > 0
 		if srvRecord.CanRoute() {
 			var proxyRoutes []uint
-			r.db.Model(&models.AppProxy{}).Where("server_id = ? AND enabled = ? AND exit_id > 0", srvRecord.ID, true).Pluck("route_id", &proxyRoutes)
+			r.db.Model(&models.AppProxy{}).Where("server_id = ? AND enabled = ? AND exit_id > 0", srvRecord.ID, true).
+				Where("(expires IS NULL OR expires > ?) AND (\"limit\" = 0 OR used < \"limit\")", time.Now().UTC()).
+				Pluck("route_id", &proxyRoutes)
 			var all []models.VPNRoute
 			if err := r.db.Where("entry_id = ?", srvRecord.ID).Order("id").Find(&all).Error; err != nil {
 				log.Printf("routes: %v", err)

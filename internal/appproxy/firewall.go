@@ -368,14 +368,15 @@ func (m *Manager) RunFirewall(dataDir string, off bool) {
 			result, err := f.reconcile(want)
 			if err != nil {
 				log.Printf("Фаервол прокси: %v", err)
-			}
-			m.mu.Lock()
-			for _, t := range m.tasks {
-				t.firewall = result[t.cfg.Port]
-				if err != nil && want[t.cfg.Port] && t.firewall == "" {
-					t.firewall = "error"
+				for port := range want {
+					if result[port] == "" {
+						result[port] = "error"
+					}
 				}
 			}
+			// The rule belongs to the port, including accounts added between checks.
+			m.mu.Lock()
+			m.firewall = result
 			m.mu.Unlock()
 			last = want
 			next = time.Now().Add(45 * time.Second)

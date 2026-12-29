@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -34,6 +35,8 @@ func (l silentNotFoundLogger) Trace(_ context.Context, _ time.Time, fc func() (s
 // DB оборачивает *gorm.DB с удобными хелперами для таблицы Setting.
 type DB struct {
 	*gorm.DB
+	// Serialize route edits, port allocation and bind reports on this Main.
+	ProxyMu sync.Mutex
 }
 
 // Open подключается к БД и выполняет AutoMigrate.
@@ -52,6 +55,7 @@ func Open(dsn, dataDir string) (*DB, error) {
 		&models.User{},
 		&models.Subscription{},
 		&models.AppProxy{},
+		&models.ProxyPort{},
 		&models.Setting{},
 	); err != nil {
 		return nil, fmt.Errorf("миграция: %w", err)
@@ -65,7 +69,7 @@ func Open(dsn, dataDir string) (*DB, error) {
 	if err := g.Transaction(func(tx *gorm.DB) error { return syncRouteNames(tx, 0) }); err != nil {
 		return nil, fmt.Errorf("названия маршрутов: %w", err)
 	}
-	d := &DB{g}
+	d := &DB{DB: g}
 	d.seedDefaultUser()
 	return d, nil
 }
@@ -136,7 +140,7 @@ func OpenExisting(dsn, dataDir string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{g}, nil
+	return &DB{DB: g}, nil
 }
 
 func connect(dsn, sqlitePath string) (*gorm.DB, error) {
