@@ -9,6 +9,17 @@ export const isEntry = (s: Server) => s.role === 'node1' || s.role === 'main_nod
 export const serverTitle = (s: Server) => s.displayName || (s.name === 'main' ? 'Main' : s.name)
 export const serverLink = (id: number, tab?: string) => '/servers?server=' + id + (tab ? '&tab=' + tab : '')
 
+function routeTraffic(route: VPNRoute, entry?: Server, exit?: Server) {
+  if (entry?.connectionStatus !== 'online' || !entry.hy2Running ||
+      (route.exitId && (exit?.connectionStatus !== 'online' || !exit.hy2Running))) return
+  const sample = entry.routeTraffic
+  if (!sample) return
+  const age = Date.now() - Date.parse(sample.checkedAt)
+  if (!Number.isFinite(age) || age < -15000 || age >= 25000) return
+  const row = sample.routes.find(r => r.routeId === route.id && r.exitId === route.exitId)
+  if (row && Number.isSafeInteger(row.bytes) && row.bytes >= 0) return { bytes: row.bytes, checkedAt: sample.checkedAt }
+}
+
 export function routeStatus(route: VPNRoute, servers: Server[], current: boolean) {
   const entry = servers.find(s => s.id === route.entryId && isEntry(s))
   const exit = servers.find(s => s.id === route.exitId && s.role === 'node2')
@@ -18,7 +29,9 @@ export function routeStatus(route: VPNRoute, servers: Server[], current: boolean
   const state: keyof typeof routeLabels = !current ? 'unknown' : unavailable ? 'unavailable' : stopped ? 'stopped' : report?.state ?? 'unknown'
   const checks = report?.checks
   const partial = serviceAvailability(checks) === 'partial'
-  return { route, entry, exit, state, checks, partial, stopped }
+  const traffic = current && !unavailable && state !== 'failed' && state !== 'connecting'
+    ? routeTraffic(route, entry, exit) : undefined
+  return { route, entry, exit, state, checks, partial, stopped, traffic }
 }
 
 export type RouteStatus = ReturnType<typeof routeStatus>

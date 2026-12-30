@@ -142,7 +142,7 @@ export function Dashboard() {
           <h2>Схема маршрутов</h2>
           <Link className="text-link" to="/cascade">Все маршруты <ArrowRight size={15}/></Link>
         </header>
-        {paths.length ? <Topology paths={paths}/> : <div className="route-grid min-h-56 p-6 text-center grid place-content-center gap-3">
+        {paths.length ? <Topology paths={paths} current={current}/> : <div className="route-grid min-h-56 p-6 text-center grid place-content-center gap-3">
           <Waypoints className="mx-auto text-accent" size={28}/>
           {!validRoutes ? <p>{loading ? 'Загрузка маршрутов…' : 'Схема недоступна'}</p> : <>
             <h3 className="font-semibold">Общих маршрутов пока нет</h3>

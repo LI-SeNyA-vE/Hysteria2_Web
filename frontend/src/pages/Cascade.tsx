@@ -18,6 +18,8 @@ import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import type { Server } from '@/types'
+import { formatBytes } from '@/lib/utils'
+import { mainRTT } from '@/lib/topology'
 
 
 function Health({ server, current }: { server: Server, current: boolean }) {
@@ -184,13 +186,22 @@ function RouteDetails({ path, current, onClose }: { path: RouteStatus, current: 
         <RefreshStatus sources={['servers','vpn-routes']} probe="routes"/>
       </div>
       <div className={exit ? 'grid gap-3 sm:grid-cols-2' : ''}>
-        {[entry, exit].map((s, i) => s && <div key={s.id} className="bg-elevated rounded-xl p-3 min-w-0">
-          <div className="text-xs text-sub">{i ? 'Выход' : 'Вход'} · {s.publicIp}</div>
-          <Link to={serverLink(s.id)} className="block my-1 font-semibold text-sm text-accent hover:underline">{title(s)}</Link>
-          <Health server={s} current={current}/>
-          <Link className="block mt-2 text-[13px] text-accent hover:underline" to={serverLink(s.id, 'logs')}>Логи {i ? 'выходного' : 'входного'} сервера</Link>
-        </div>)}
+        {[entry, exit].map((s, i) => {
+          if (!s) return null
+          const ms = mainRTT(s, current)
+          return <div key={s.id} className="bg-elevated rounded-xl p-3 min-w-0">
+            <div className="text-xs text-sub">{i ? 'Выход' : 'Вход'} · {s.publicIp}</div>
+            <Link to={serverLink(s.id)} className="block my-1 font-semibold text-sm text-accent hover:underline">{title(s)}</Link>
+            <Health server={s} current={current}/>
+            {ms && <p className="text-xs text-sub mt-1">Задержка до Main · {ms} мс</p>}
+            <Link className="block mt-2 text-[13px] text-accent hover:underline" to={serverLink(s.id, 'logs')}>Логи {i ? 'выходного' : 'входного'} сервера</Link>
+          </div>
+        })}
       </div>
+      {path.traffic && <div className="text-[13px] text-sub flex flex-wrap gap-x-3 gap-y-1 justify-between">
+        <span>Трафик подписок за последний интервал · <strong className="text-text">{formatBytes(path.traffic.bytes / 2 ** 30)}</strong></span>
+        <time dateTime={path.traffic.checkedAt}>Замер в {new Date(path.traffic.checkedAt).toLocaleTimeString('ru')}</time>
+      </div>}
       <p className={'text-sm ' + (routeTone(state) === 'danger' ? 'text-danger' : 'text-sub')}>{notes[state]}</p>
       {checks && <ServiceChecks checks={checks}/>}
     </div>

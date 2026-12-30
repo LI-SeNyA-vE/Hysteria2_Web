@@ -29,8 +29,8 @@ func (m *Manager) PollTrafficForever(ctx context.Context) {
 
 func (m *Manager) pollOnce() {
 	secret, err := m.db.GetSetting(models.SettingStatsSecret)
-	if err != nil || secret == "" {
-		return
+	if err != nil {
+		secret = ""
 	}
 
 	for name, v := range m.ReadTraffic(secret) {
@@ -46,6 +46,17 @@ type Traffic struct {
 }
 
 func (m *Manager) ReadTraffic(secret string) map[string]Traffic {
+	m.mu.Lock()
+	child := m.trafficChildLocked()
+	m.mu.Unlock()
+
+	// Share the single destructive read with quota accounting.
+	traffic := m.readTraffic(secret)
+	m.recordTraffic(child, traffic, time.Now())
+	return traffic
+}
+
+func (m *Manager) readTraffic(secret string) map[string]Traffic {
 	if secret == "" {
 		return nil
 	}

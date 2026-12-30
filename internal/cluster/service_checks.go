@@ -18,6 +18,7 @@ type serviceCache struct {
 	mu       sync.RWMutex
 	byServer map[uint]map[uint]serviceSample
 	routes   map[uint]routeBatch
+	metrics  map[uint]nodeMetrics
 }
 
 type routeBatch struct {

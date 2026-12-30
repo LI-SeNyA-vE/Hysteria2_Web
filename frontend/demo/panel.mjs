@@ -76,7 +76,16 @@ export function createPanel(origin) {
     const paths = [{ id: 0, exitId: exit?.id ?? 0 }, ...routes.filter(r => r.entryId === node.id)]
     const routeChecks = node.supportsRoutes && node.hy2Running
       ? paths.map(({ id, exitId }) => ({ routeId: id, exitId, services: services(node.id, exitId) })) : []
-    return { ...node, lastSeenAt: node === main ? null : iso(-3000), routeChecks }
+    const tick = Math.floor(Date.now() / 10000)
+    const mainRttMs = node === main ? undefined : (node.id === 2 ? 11 : 42) + tick % 3
+    const routeTraffic = node.supportsRoutes && node.hy2Running ? {
+      checkedAt: new Date(tick * 10000).toISOString(),
+      routes: paths.filter(p => p.id).map(({ id, exitId }) => ({
+        routeId: id, exitId,
+        bytes: node !== main ? 0 : (exitId ? 320 + tick % 60 : 1240 + tick % 7 * 110) * 1024,
+      })),
+    } : undefined
+    return { ...node, lastSeenAt: node === main ? null : iso(-3000), routeChecks, mainRttMs, routeTraffic }
   }
   function savePair({ userId, entryId, exitId, directName, cascadeName }) {
     find(users, userId)

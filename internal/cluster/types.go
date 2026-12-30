@@ -33,6 +33,9 @@ type UsageStat struct {
 
 // HeartbeatRequest — нода шлёт каждые 10 секунд.
 type HeartbeatRequest struct {
+	MainRTTMillis int                     `json:"mainRttMs,omitempty"`
+	Traffic       *hysteria.TrafficSample `json:"traffic,omitempty"`
+
 	ProxyEdits        bool                   `json:"proxyEdits,omitempty"`
 	Remote            string                 `json:"-"`
 	SupportsChecks    bool                   `json:"supportsChecks,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"hysteria2-web/internal/appproxy"
+	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 	"hysteria2-web/internal/version"
 )
@@ -14,6 +15,9 @@ const GiB = 1 << 30
 
 // serverDTO зеркалит frontend/src/types Server (camelCase JSON).
 type serverDTO struct {
+	MainRTTMillis int                     `json:"mainRttMs,omitempty"`
+	RouteTraffic  *hysteria.TrafficSample `json:"routeTraffic,omitempty"`
+
 	RouteChecks      []routeCheckDTO `json:"routeChecks,omitempty"`
 	ProxyEdits       bool            `json:"proxyEdits"`
 	ConnectionStatus string          `json:"connectionStatus"`

@@ -110,13 +110,7 @@
   background-size: 15px 15px;
 }
 .map-node {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  position: absolute;
-  transform: translateY(-50%);
-  padding: 11px 8px;
+  padding: 9px clamp(8px, 1.8cqw, 16px);
   border-radius: 12px;
   border: 1px solid var(--color-field);
   background: var(--color-layer);
@@ -124,6 +118,13 @@
   font-size: 14px;
 }
 .map-node:hover { border-color: var(--color-accent); }
+.map-nodes { grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); }
+@container (max-width: 355px) {
+  .map-nodes { grid-template-columns: 1fr; gap: 5px; }
+  .map-nodes .map-node { display: flex; padding: 6px 8px; align-items: center; gap: 8px; font-size: 13px; }
+  .map-nodes .map-node > :first-child { width: 58px; flex-shrink: 0; gap: 0; }
+  .map-nodes .map-node > :last-child { margin-left: auto; max-width: 42%; flex-shrink: 0; }
+}
 
 @media (min-width: 1140px) and (max-height: 850px) {
   .overview.page { padding-block: 20px; }
@@ -133,7 +134,7 @@
   .overview-grid .section-heading, .overview-grid .incident { padding-block: 12px; }
   .overview-grid .server-row { padding-block: 10px; }
   .overview-grid .panel-links > * { padding-block: 8px; }
-  .overview-grid .route-grid { height: 210px; }
+  .overview-grid .route-diagram { height: 210px; }
 }
 
 @media (min-width: 1024px) and (max-height: 850px) {

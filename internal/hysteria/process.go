@@ -27,6 +27,7 @@ type supervisor struct {
 	logWriter  io.Writer
 	socksAddr  string
 	socksState atomic.Uint32
+	child      atomic.Pointer[os.Process] // identity changes even on automatic restarts
 	mu         sync.Mutex
 	done       chan struct{}
 	isRunning  bool
@@ -184,7 +185,9 @@ func (s *supervisor) supervise(ctx context.Context) {
 			continue
 		}
 
+		s.child.Store(cmd.Process)
 		err := s.waitProcess(ctx, cmd)
+		s.child.Store(nil)
 		if ctx.Err() != nil {
 			log.Printf("hysteria2 %v: остановлен", s.args[0])
 			return

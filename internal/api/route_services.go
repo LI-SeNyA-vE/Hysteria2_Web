@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
 
@@ -49,8 +50,21 @@ func (s *Server) attachRouteChecks(servers []serverDTO, now time.Time) {
 	}
 	for i := range servers {
 		srv := &servers[i]
-		if (srv.Role != models.RoleNode1 && srv.Role != models.RoleMainNode1) || !srv.Hy2Running || srv.ConnectionStatus != "online" {
+		if srv.ConnectionStatus != "online" {
 			continue
+		}
+		var sample *hysteria.TrafficSample
+		if srv.Role == models.RoleNode1 || srv.Role == models.RoleNode2 {
+			srv.MainRTTMillis, sample = s.registry.NodeMetrics(srv.ID, now)
+		}
+		if (srv.Role != models.RoleNode1 && srv.Role != models.RoleMainNode1) || !srv.Hy2Running {
+			continue
+		}
+		if srv.Role == models.RoleMainNode1 && s.manager != nil {
+			sample = s.manager.TrafficSample()
+		}
+		if srv.SupportsRoutes {
+			srv.RouteTraffic = currentTraffic(sample, srv.ID, paths, running, now)
 		}
 		for _, report := range s.registry.RouteReports(srv.ID, now) {
 			if report.ExitID != 0 && !running[report.ExitID] {
@@ -69,4 +83,32 @@ func (s *Server) attachRouteChecks(servers []serverDTO, now time.Time) {
 			})
 		}
 	}
+}
+
+// Bind bytes to the applied entry/exit pair, not just the route ID. Unlike a
+// service probe, a successful read of a quiet path explicitly reports zero.
+func currentTraffic(sample *hysteria.TrafficSample, entry uint, paths map[uint]models.VPNRoute, running map[uint]bool, now time.Time) *hysteria.TrafficSample {
+	if sample == nil || len(sample.Routes) == 0 {
+		return nil
+	}
+	if age := now.Sub(sample.CheckedAt); age < -15*time.Second || age >= 25*time.Second {
+		return nil
+	}
+	out := &hysteria.TrafficSample{CheckedAt: sample.CheckedAt}
+	seen := make(map[uint]bool)
+	for _, row := range sample.Routes {
+		path, ok := paths[row.RouteID]
+		if !ok || path.EntryID != entry || path.ExitID != row.ExitID || (row.ExitID != 0 && !running[row.ExitID]) {
+			continue
+		}
+		if seen[row.RouteID] || row.Bytes < 0 || row.Bytes >= 1<<53 {
+			return nil
+		}
+		seen[row.RouteID] = true
+		out.Routes = append(out.Routes, row)
+	}
+	if len(out.Routes) == 0 {
+		return nil
+	}
+	return out
 }

@@ -96,6 +96,7 @@ func (r *Registry) Register(req RegisterRequest) (DesiredNodeConfig, error) {
 		// The installer supplies the initial route only. Main owns subsequent changes.
 		r.db.Model(&s).Updates(updates)
 	}
+	r.services.storeMetrics(s, HeartbeatRequest{}, now)
 	log.Printf("cluster: нода «%s» зарегистрирована (роль: %s, ip: %s)", req.Name, req.Role, req.PublicIP)
 	return r.buildDesiredConfig(req.Role, req.Name), nil
 }
@@ -140,6 +141,10 @@ func (r *Registry) Heartbeat(req HeartbeatRequest) (DesiredNodeConfig, error) {
 		if lastSeen != nil && now.Sub(*lastSeen) >= 30*time.Second {
 			log.Printf("cluster: server=%d heartbeat gap=%s", s.ID, now.Sub(*lastSeen).Round(time.Second))
 		}
+	}
+
+	if req.KeyHash != "" && s.Name != "main" {
+		r.services.storeMetrics(s, req, now)
 	}
 
 	// Сохраняем логи ноды в памяти (обрезаем до maxNodeLogLines)

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"hysteria2-web/internal/appproxy"
@@ -24,6 +26,7 @@ import (
 // NodeAgent работает на ноде: регистрируется на main и держит heartbeat-цикл.
 type NodeAgent struct {
 	peer                netip.Addr
+	mainRTT             rttSample
 	results             chan ProxyCheck
 	proxies             *appproxy.Manager
 	cfg                 *config.Config
@@ -125,10 +128,13 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		}
 	}
 	if a.cfg.Role == "node1" && req.Running {
-		for name, v := range a.mgr.ReadTraffic(a.statsSecret) {
+		usage := a.mgr.ReadTraffic(a.statsSecret)
+		req.Traffic = a.mgr.TrafficSample()
+		for name, v := range usage {
 			req.Usage[name] = UsageStat(v)
 		}
 	}
+	req.MainRTTMillis = a.mainRTT.millis(time.Now())
 	desired, err := a.post(ctx, "/api/node/heartbeat", req)
 	if err != nil {
 		return err
@@ -143,6 +149,8 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		}
 		req.PortResult = probe
 		req.Usage = nil
+		req.Traffic = nil
+		req.MainRTTMillis = a.mainRTT.millis(time.Now())
 		req.Logs = nil
 		desired, err = a.post(ctx, "/api/node/heartbeat", req)
 		if err != nil {
@@ -229,6 +237,8 @@ func nodeName(cfg *config.Config) string {
 }
 
 func (a *NodeAgent) post(ctx context.Context, path string, body any) (DesiredNodeConfig, error) {
+	a.peer = netip.Addr{}
+	a.mainRTT = rttSample{}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return DesiredNodeConfig{}, err
@@ -238,12 +248,12 @@ func (a *NodeAgent) post(ctx context.Context, path string, body any) (DesiredNod
 	if err != nil {
 		return DesiredNodeConfig{}, err
 	}
-	a.peer = netip.Addr{}
-	if a.proxies != nil && req.URL.Scheme == "https" && http.DefaultTransport != nil {
+	var connection atomic.Pointer[httptrace.GotConnInfo]
+	if req.URL.Scheme == "https" && http.DefaultTransport != nil {
 		// A CONNECT proxy is not the Main machine. Skip probes in that case.
 		if proxy, err := http.ProxyFromEnvironment(req); err == nil && proxy == nil {
 			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-				GotConn: func(info httptrace.GotConnInfo) { a.peer = peerIP(info.Conn.RemoteAddr().String()) },
+				GotConn: func(info httptrace.GotConnInfo) { connection.Store(&info) },
 			}))
 		}
 	}
@@ -262,6 +272,14 @@ func (a *NodeAgent) post(ctx context.Context, path string, body any) (DesiredNod
 	var desired DesiredNodeConfig
 	if err := json.NewDecoder(resp.Body).Decode(&desired); err != nil {
 		return DesiredNodeConfig{}, err
+	}
+	// Read the kernel estimate after a successful exchange, including when
+	// the transport reused an idle connection. Report it on the next beat.
+	if info := connection.Load(); info != nil {
+		if addr, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok && addr.IP.IsGlobalUnicast() {
+			a.peer = peerIP(addr.String())
+			a.mainRTT = rttSample{at: time.Now(), micros: tcpRTTMicros(info.Conn)}
+		}
 	}
 	return desired, nil
 }

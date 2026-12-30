@@ -65,7 +65,8 @@ type Manager struct {
 	applyMu              sync.Mutex // serialize configuration generation and client replacement
 	mu                   sync.Mutex
 	srv                  *supervisor // server-процесс
-	noLinkUsers          bool        // subscriptions can run while a pinned exit is unavailable
+	traffic              trafficWindow
+	noLinkUsers          bool // subscriptions can run while a pinned exit is unavailable
 	routeClients         []*supervisor
 	clientSrv            *supervisor  // client-процесс (каскад, только на node1)
 	currentCascade       *outboundCfg // сохраняется после ApplyNodeConfig, используется при Start/Reload
