@@ -198,10 +198,13 @@ function RouteDetails({ path, current, onClose }: { path: RouteStatus, current: 
           </div>
         })}
       </div>
-      {path.traffic && <div className="text-[13px] text-sub flex flex-wrap gap-x-3 gap-y-1 justify-between">
-        <span>Трафик подписок за последний интервал · <strong className="text-text">{formatBytes(path.traffic.bytes / 2 ** 30)}</strong></span>
-        <time dateTime={path.traffic.checkedAt}>Замер в {new Date(path.traffic.checkedAt).toLocaleTimeString('ru')}</time>
-      </div>}
+      <div className="text-[13px] text-sub flex flex-wrap gap-x-3 gap-y-1 justify-between">
+        <span>Трафик подписок за ~10 с · <strong className="text-text">{path.traffic ? formatBytes(path.traffic.bytes / 2 ** 30) : 'Нет замера'}</strong></span>
+        {path.traffic && <time dateTime={path.traffic.checkedAt}>Замер в {new Date(path.traffic.checkedAt).toLocaleTimeString('ru')}</time>}
+        {path.traffic?.bytes === 0 && <p className="w-full">{path.traffic.lastActiveAt
+          ? <>Последний замер с трафиком · <time dateTime={path.traffic.lastActiveAt}>{new Date(path.traffic.lastActiveAt).toLocaleString('ru')}</time></>
+          : 'За этот интервал по подпискам не передавали данные.'}</p>}
+      </div>
       <p className={'text-sm ' + (routeTone(state) === 'danger' ? 'text-danger' : 'text-sub')}>{notes[state]}</p>
       {checks && <ServiceChecks checks={checks}/>}
     </div>

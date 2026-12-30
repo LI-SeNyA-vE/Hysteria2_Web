@@ -105,7 +105,7 @@ func TestRouteTrafficWindow(t *testing.T) {
 func TestRouteTrafficInvalidCounters(t *testing.T) {
 	routes := trafficManager().currentCascade.routes
 	for _, v := range []Traffic{{RX: -1}, {TX: -1}, {TX: math.MaxInt64}, {TX: 1, RX: math.MaxInt64}} {
-		if routeTraffic(routes, map[string]Traffic{"vpnpath_11_1": v, "vpnpath_11_2": {TX: 1}}, time.Now()) != nil {
+		if routeTraffic(routes, map[string]Traffic{"vpnpath_11_1": v, "vpnpath_11_2": {TX: 1}}, time.Now(), nil) != nil {
 			t.Fatalf("accepted invalid counters %+v", v)
 		}
 	}
@@ -129,7 +129,69 @@ func BenchmarkRouteTraffic(b *testing.B) {
 			now := time.Now()
 			b.ReportAllocs()
 			for b.Loop() {
-				routeTraffic(routes, usage, now)
+				routeTraffic(routes, usage, now, nil)
+			}
+		})
+	}
+}
+
+func TestRouteTrafficLastActive(t *testing.T) {
+	m := trafficManager()
+	child := m.srv.child.Load()
+	active := map[string]Traffic{"vpnpath_11_1": {TX: 1}}
+	idle := map[string]Traffic{}
+	now := time.Now()
+	m.recordTraffic(child, idle, now.Add(-40*time.Second))
+	m.recordTraffic(child, active, now.Add(-30*time.Second))
+	for _, delta := range []time.Duration{-20, -10} {
+		m.recordTraffic(child, idle, now.Add(delta*time.Second))
+		s := m.TrafficSample()
+		if s == nil || s.Routes[0].Bytes != 0 || s.Routes[0].LastActiveAt == nil ||
+			!s.Routes[0].LastActiveAt.Equal(now.Add(-30*time.Second)) || s.Routes[1].LastActiveAt != nil {
+			t.Fatalf("wrong previous activity: %+v", s)
+		}
+		*s.Routes[0].LastActiveAt = time.Time{} // the exported snapshot is independent
+	}
+	m.recordTraffic(child, active, now)
+	row := m.TrafficSample().Routes[0]
+	if row.LastActiveAt != nil || row.Bytes != 1 {
+		t.Fatalf("active interval carried a stale timestamp: %+v", row)
+	}
+}
+
+func TestRouteTrafficForgetsInterruptedActivity(t *testing.T) {
+	for _, interruption := range []string{"error", "child", "gap", "exit", "removed"} {
+		t.Run(interruption, func(t *testing.T) {
+			m := trafficManager()
+			child := m.srv.child.Load()
+			idle := map[string]Traffic{}
+			now := time.Now()
+			m.recordTraffic(child, idle, now.Add(-40*time.Second))
+			m.recordTraffic(child, map[string]Traffic{"vpnpath_11_1": {RX: 2}}, now.Add(-30*time.Second))
+			route := &m.currentCascade.routes[0]
+			switch interruption {
+			case "error":
+				m.recordTraffic(child, nil, now.Add(-20*time.Second))
+			case "child":
+				child = &os.Process{Pid: 7}
+				m.srv.child.Store(child)
+				m.recordTraffic(child, idle, now.Add(-20*time.Second))
+			case "exit":
+				route.exit++
+				m.recordTraffic(child, idle, now.Add(-20*time.Second))
+				route.exit--
+			case "removed":
+				users := route.users
+				route.users = nil
+				m.recordTraffic(child, idle, now.Add(-20*time.Second))
+				route.users = users
+			case "gap":
+				// Skip a tick.
+			}
+			m.recordTraffic(child, idle, now.Add(-10*time.Second))
+			m.recordTraffic(child, idle, now)
+			if s := m.TrafficSample(); s == nil || s.Routes[0].LastActiveAt != nil {
+				t.Fatalf("unexpected activity after interruption: %+v", s)
 			}
 		})
 	}

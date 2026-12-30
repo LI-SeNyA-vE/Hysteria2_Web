@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -66,6 +65,7 @@ type Manager struct {
 	mu                   sync.Mutex
 	srv                  *supervisor // server-процесс
 	traffic              trafficWindow
+	exitTraffic          exitTrafficWindow
 	noLinkUsers          bool // subscriptions can run while a pinned exit is unavailable
 	routeClients         []*supervisor
 	clientSrv            *supervisor  // client-процесс (каскад, только на node1)
@@ -244,11 +244,6 @@ func (m *Manager) ensureDefaults() error {
 			return err
 		}
 	}
-	if secret, _ := m.db.GetSetting(models.SettingStatsSecret); secret == "" {
-		if err := m.db.SetSetting(models.SettingStatsSecret, randomHex(16)); err != nil {
-			return err
-		}
-	}
 	if masq, _ := m.db.GetSetting(models.SettingMasqueradeURL); masq == "" {
 		if err := m.db.SetSetting(models.SettingMasqueradeURL, "https://news.ycombinator.com/"); err != nil {
 			return err
@@ -363,12 +358,6 @@ func (m *Manager) serverYAMLPath() string {
 
 func (m *Manager) clientYAMLPath() string {
 	return filepath.Join(m.dataDir, "client.yaml")
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 const alnumAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"

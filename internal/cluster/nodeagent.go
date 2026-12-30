@@ -133,6 +133,9 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		for name, v := range usage {
 			req.Usage[name] = UsageStat(v)
 		}
+	} else if a.cfg.Role == "node2" && req.Running && a.statsSecret != "" {
+		// The exit sees the shared cascade login, never charge it to users.
+		req.ExitTraffic = a.mgr.ReadExitTraffic(a.statsSecret)
 	}
 	req.MainRTTMillis = a.mainRTT.millis(time.Now())
 	desired, err := a.post(ctx, "/api/node/heartbeat", req)
@@ -150,6 +153,7 @@ func (a *NodeAgent) heartbeat(ctx context.Context) error {
 		req.PortResult = probe
 		req.Usage = nil
 		req.Traffic = nil
+		req.ExitTraffic = nil
 		req.MainRTTMillis = a.mainRTT.millis(time.Now())
 		req.Logs = nil
 		desired, err = a.post(ctx, "/api/node/heartbeat", req)

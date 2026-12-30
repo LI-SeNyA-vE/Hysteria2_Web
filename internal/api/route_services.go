@@ -55,7 +55,11 @@ func (s *Server) attachRouteChecks(servers []serverDTO, now time.Time) {
 		}
 		var sample *hysteria.TrafficSample
 		if srv.Role == models.RoleNode1 || srv.Role == models.RoleNode2 {
-			srv.MainRTTMillis, sample = s.registry.NodeMetrics(srv.ID, now)
+			var exit *hysteria.ExitTraffic
+			srv.MainRTTMillis, sample, exit = s.registry.NodeMetrics(srv.ID, now)
+			if srv.Role == models.RoleNode2 && srv.Hy2Running {
+				srv.ExitTraffic = exit
+			}
 		}
 		if (srv.Role != models.RoleNode1 && srv.Role != models.RoleMainNode1) || !srv.Hy2Running {
 			continue
@@ -105,6 +109,9 @@ func currentTraffic(sample *hysteria.TrafficSample, entry uint, paths map[uint]m
 			return nil
 		}
 		seen[row.RouteID] = true
+		if at := row.LastActiveAt; at != nil && (row.Bytes != 0 || at.IsZero() || !at.Before(sample.CheckedAt)) {
+			row.LastActiveAt = nil
+		}
 		out.Routes = append(out.Routes, row)
 	}
 	if len(out.Routes) == 0 {

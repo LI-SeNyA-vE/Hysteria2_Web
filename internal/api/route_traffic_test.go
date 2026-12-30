@@ -6,11 +6,42 @@ import (
 	"testing"
 	"time"
 
+	"hysteria2-web/internal/auth"
 	"hysteria2-web/internal/cluster"
 	"hysteria2-web/internal/db"
 	"hysteria2-web/internal/hysteria"
 	"hysteria2-web/internal/models"
 )
+
+func TestStandaloneMainStatsSecret(t *testing.T) {
+	d, err := db.Open("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Main has no local VPN manager in this configuration.
+	main := cluster.NewRegistry(d)
+	bootstrap := func() string {
+		t.Helper()
+		if _, _, err := auth.Bootstrap(d, ""); err != nil {
+			t.Fatal(err)
+		}
+		secret, err := d.GetSetting(models.SettingStatsSecret)
+		if err != nil || secret == "" {
+			t.Fatal("no local stats credentials for remote nodes")
+		}
+		return secret
+	}
+	secret := bootstrap()
+	if bootstrap() != secret {
+		t.Fatal("Main replaced existing stats credentials on startup")
+	}
+	for _, role := range []string{models.RoleNode1, models.RoleNode2} {
+		cfg, err := main.Register(cluster.RegisterRequest{Name: role, Role: role})
+		if err != nil || cfg.ServerConfig.StatsSecret != secret {
+			t.Fatalf("missing stats credentials for %s", role)
+		}
+	}
+}
 
 func TestServerListRouteTraffic(t *testing.T) {
 	d, err := db.Open("", t.TempDir())
@@ -77,6 +108,39 @@ func TestServerListRouteTraffic(t *testing.T) {
 	if row := list()[0]; row.MainRTTMillis != 0 || row.RouteTraffic != nil {
 		t.Fatal("old agent should not report any measurements")
 	}
+
+	// The exit counter is independent of route accounting and server checks.
+	beatExit := func(running bool, size int64) {
+		t.Helper()
+		_, err := s.registry.Heartbeat(cluster.HeartbeatRequest{Name: exit.Name, KeyHash: exit.NodeKeyHash,
+			Running: running, ExitTraffic: &hysteria.ExitTraffic{CheckedAt: now, Bytes: size}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, size := range []int64{512, 0} {
+		beatExit(true, size)
+		rows := list()
+		if got := rows[1].ExitTraffic; got == nil || got.Bytes != size || !got.CheckedAt.Equal(now) ||
+			rows[1].RouteTraffic != nil || rows[0].ExitTraffic != nil {
+			t.Fatalf("exit counter missing or attributed to another node: %+v", rows)
+		}
+	}
+	beat(exit, 20, nil)
+	if list()[1].ExitTraffic != nil {
+		t.Fatal("missing field from an older exit did not clear the reading")
+	}
+	beatExit(false, 128)
+	if list()[1].ExitTraffic != nil {
+		t.Fatal("stopped exit must not report traffic")
+	}
+	beatExit(true, 128)
+	if err := d.Model(&exit).Update("last_seen_at", now.Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if list()[1].ExitTraffic != nil {
+		t.Fatal("offline exit must not report traffic")
+	}
 }
 
 func TestRouteTrafficValidation(t *testing.T) {
@@ -96,6 +160,14 @@ func TestRouteTrafficValidation(t *testing.T) {
 		t.Fatal("traffic displayed for disconnected exit")
 	}
 	running[3] = true
+	row.Bytes = 0
+	for _, at := range []time.Time{{}, now, now.Add(time.Second), now.Add(-time.Hour)} {
+		row.LastActiveAt = &at
+		got := measure(now, 2, row)
+		if got == nil || len(got.Routes) != 1 || (got.Routes[0].LastActiveAt != nil) != (at.Before(now) && !at.IsZero()) {
+			t.Fatalf("unexpected last activity for %v: %+v", at, got)
+		}
+	}
 	row.Bytes = -1
 	if measure(now, 2, row) != nil {
 		t.Fatal("negative byte count accepted")

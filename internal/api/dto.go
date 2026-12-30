@@ -17,6 +17,7 @@ const GiB = 1 << 30
 type serverDTO struct {
 	MainRTTMillis int                     `json:"mainRttMs,omitempty"`
 	RouteTraffic  *hysteria.TrafficSample `json:"routeTraffic,omitempty"`
+	ExitTraffic   *hysteria.ExitTraffic   `json:"exitTraffic,omitempty"`
 
 	RouteChecks      []routeCheckDTO `json:"routeChecks,omitempty"`
 	ProxyEdits       bool            `json:"proxyEdits"`

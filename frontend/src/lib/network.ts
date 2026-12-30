@@ -9,15 +9,27 @@ export const isEntry = (s: Server) => s.role === 'node1' || s.role === 'main_nod
 export const serverTitle = (s: Server) => s.displayName || (s.name === 'main' ? 'Main' : s.name)
 export const serverLink = (id: number, tab?: string) => '/servers?server=' + id + (tab ? '&tab=' + tab : '')
 
+function freshTraffic(checkedAt: string, bytes: number) {
+  const age = Date.now() - Date.parse(checkedAt)
+  return age >= -15000 && age < 25000 && Number.isSafeInteger(bytes) && bytes >= 0
+}
+
+export function exitTraffic(node: Server, current: boolean) {
+  const sample = node.exitTraffic
+  if (current && node.role === 'node2' && node.connectionStatus === 'online' && node.hy2Running &&
+    sample && freshTraffic(sample.checkedAt, sample.bytes)) return sample
+}
+
 function routeTraffic(route: VPNRoute, entry?: Server, exit?: Server) {
   if (entry?.connectionStatus !== 'online' || !entry.hy2Running ||
       (route.exitId && (exit?.connectionStatus !== 'online' || !exit.hy2Running))) return
   const sample = entry.routeTraffic
   if (!sample) return
-  const age = Date.now() - Date.parse(sample.checkedAt)
-  if (!Number.isFinite(age) || age < -15000 || age >= 25000) return
   const row = sample.routes.find(r => r.routeId === route.id && r.exitId === route.exitId)
-  if (row && Number.isSafeInteger(row.bytes) && row.bytes >= 0) return { bytes: row.bytes, checkedAt: sample.checkedAt }
+  if (!row || !freshTraffic(sample.checkedAt, row.bytes)) return
+  const lastActiveAt = row.bytes === 0 && row.lastActiveAt && Date.parse(row.lastActiveAt) < Date.parse(sample.checkedAt)
+    ? row.lastActiveAt : undefined
+  return { bytes: row.bytes, checkedAt: sample.checkedAt, lastActiveAt }
 }
 
 export function routeStatus(route: VPNRoute, servers: Server[], current: boolean) {

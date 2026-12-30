@@ -81,7 +81,9 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 		if err := os.WriteFile(f, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		start("server", f)
+		m.srv = &supervisor{}
+		m.srv.child.Store(start("server", f))
+		m.currentCascade = out
 		return addr, pin, m
 	}
 	client := func(addr, pin, name string) string {
@@ -117,12 +119,20 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 	for _, c := range clients {
 		last = start("client", c.args[2])
 	}
-	entry, entryPin, _ := server(map[string]string{"ordinary": "demo"}, out)
+	entry, entryPin, incoming := server(map[string]string{"ordinary": "demo"}, out)
 	direct, cascade, alternate := client(entry, entryPin, "vpnpath_1_1"), client(entry, entryPin, "vpnpath_2_1"), client(entry, entryPin, "vpnpath_3_1")
 	payload := strings.Repeat("x", 512*1024)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, payload) }))
 	defer origin.Close()
-	for _, proxy := range []string{direct, cascade, alternate} {
+	exits := map[string]*Manager{cascade: stats, alternate: secondStats}
+	for i, proxy := range []string{direct, cascade, alternate} {
+		// The first transfer brings up the clients. The remaining two
+		// exercise the real non-clearing exit counter and the entry meter.
+		if i > 0 {
+			for _, counter := range exits {
+				counter.ReadExitTraffic("demo")
+			}
+		}
 		u, _ := url.Parse("socks5://" + proxy)
 		c := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}, Timeout: 2 * time.Second}
 		var err error
@@ -143,8 +153,33 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for port, counter := range map[string]*Manager{cascade: stats, alternate: secondStats} {
+		if i > 0 {
+			time.Sleep(5 * time.Second) // shortest complete reporting interval
+		}
+		incoming.ReadTraffic("demo")
+		if i > 0 {
+			sample := incoming.TrafficSample()
+			if sample == nil || len(sample.Routes) != 3 {
+				t.Fatalf("entry counters missing: %+v", sample)
+			}
+			for _, row := range sample.Routes {
+				if (row.Bytes >= int64(len(payload))) != (row.RouteID == uint(i+1)) {
+					t.Fatalf("traffic on wrong route: %+v", row)
+				}
+			}
+			if i == 2 && sample.Routes[1].LastActiveAt == nil {
+				t.Fatal("idle route lost its previous activity")
+			}
+		}
+		for port, counter := range exits {
+			var measured *ExitTraffic
+			if i > 0 {
+				measured = counter.ReadExitTraffic("demo")
+			}
 			v := counter.ReadTraffic("demo")["relay"]
+			if i > 0 && (measured == nil || measured.Bytes != v.TX+v.RX) {
+				t.Fatalf("non-clearing exit sample %+v disagrees with relay usage %+v", measured, v)
+			}
 			t.Logf("via %s exit %s bytes=%d", proxy, port, v.TX+v.RX)
 			if (v.TX+v.RX >= int64(len(payload))) != (proxy == port) {
 				t.Fatal("wrong exit")

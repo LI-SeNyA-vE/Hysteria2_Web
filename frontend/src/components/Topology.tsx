@@ -1,9 +1,9 @@
 import { useState, type CSSProperties } from 'react'
-import { ArrowRight, CircleHelp, Globe2, Radio, Server, Waypoints } from 'lucide-react'
+import { ArrowRight, CircleHelp, Clock3, Globe2, Radio, Server, Waypoints } from 'lucide-react'
 import { PanelLink as Link } from '@/components/layout/PanelLink'
-import { isMain, routeLabels, routeTone, serverLink, serverTitle, type RouteStatus } from '@/lib/network'
+import { exitTraffic, isMain, routeLabels, routeTone, serverLink, serverTitle, type RouteStatus } from '@/lib/network'
 import type { Server as Node } from '@/types'
-import { mainRTT, nodeStatus } from '@/lib/topology'
+import { mainRTT, nodeStatus, subscriptionTotal } from '@/lib/topology'
 import { Badge } from './ui/badge'
 import { Dialog } from './ui/dialog'
 
@@ -21,7 +21,7 @@ function MapNode({ node, paths, current, style }: {
   return <Link to={serverLink(node.id)} className={'map-node ' + (style ? 'absolute -translate-y-1/2' : 'min-w-0')}
     style={style} title={serverTitle(node) + ' · ' + latency + ' · ' + status.text}>
     <span className="flex items-center justify-between flex-wrap gap-1 text-sub text-xs">
-      <span className="flex items-center gap-1"><Icon size={14} className="text-accent"/>{exit ? 'Выход' : 'Вход'}</span>
+      <span className="flex items-center gap-1"><Icon size={14} className="text-accent @min-[490px]:@max-[550px]:hidden"/>{exit ? 'Выход' : 'Вход'}</span>
       {!isMain(node) && <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap" aria-label={latency}>
         <Radio size={13} aria-hidden className="hidden @min-[570px]:block"/>{ms ? ms + ' мс' : '—'}
       </span>}
@@ -36,9 +36,8 @@ function MapNode({ node, paths, current, style }: {
 const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ', 'ПиБ']
 const compact = new Intl.NumberFormat('ru', { maximumFractionDigits: 1, useGrouping: false })
 
-function volume(path: RouteStatus) {
-  if (!path.traffic) return '—'
-  let amount = path.traffic.bytes
+function volume(amount?: number) {
+  if (amount === undefined) return '—'
   let unit = 0
   while (amount >= 1024) {
     amount /= 1024
@@ -47,12 +46,78 @@ function volume(path: RouteStatus) {
   return (amount >= 10 ? Math.round(amount) : compact.format(amount)) + ' ' + units[unit]
 }
 
+function trafficLabel(sample?: { bytes: number, checkedAt: string, lastActiveAt?: string }) {
+  if (!sample) return 'Нет замера трафика'
+  const last = sample.lastActiveAt ? ' · Последний замер с трафиком ' + new Date(sample.lastActiveAt).toLocaleString('ru') : ''
+  return volume(sample.bytes) + ' за ~10 с · Замер в ' + new Date(sample.checkedAt).toLocaleTimeString('ru') + last
+}
+
+function TrafficBadge({ bytes, recent }: { bytes?: number, recent?: string }) {
+  const size = volume(bytes)
+  const Icon = recent ? Clock3 : ArrowRight
+  return <span className="bg-layer rounded-full flex items-center gap-1 px-1.5 py-1 border border-current text-xs font-medium whitespace-nowrap group-hover:ring-2 group-hover:ring-current/20">
+    <Icon className={size.length > 6 ? 'hidden @min-[570px]:block' : ''} size={12} strokeWidth={recent ? 2 : 3}/>{size}
+  </span>
+}
+
+function ExitLink({ node, current, onOpen, inline }: {
+  node: Node, current: boolean, onOpen: () => void, inline?: boolean
+}) {
+  const sample = exitTraffic(node, current)
+  const name = serverTitle(node) + ' → Интернет'
+  const label = name + ' · Весь трафик VPN на выходе · ' + trafficLabel(sample)
+  return <button type="button" aria-haspopup="dialog" aria-label={label} title={label} onClick={onOpen}
+    className={'group text-accent ' + (inline ? 'absolute top-1/2 left-[75%] -translate-1/2 grid place-items-center min-h-9 min-w-9 rounded-full'
+      : 'flex items-center gap-3 justify-between w-full text-left px-4 py-3 hover:bg-elevated')}>
+    {!inline && <span className="min-w-0">
+      <span className="block truncate text-[13px] font-medium text-text">{name}</span>
+      <span className="block text-xs text-sub">Весь трафик VPN на выходе</span>
+    </span>}
+    <TrafficBadge bytes={sample?.bytes}/>
+  </button>
+}
+
+function ExitDetails({ node, current, paths, onClose }: {
+  node: Node, current: boolean, paths: RouteStatus[], onClose: () => void
+}) {
+  const sample = exitTraffic(node, current)
+  const incoming = paths.filter(p => p.route.exitId === node.id)
+  const total = subscriptionTotal(incoming)
+  return <Dialog open title={serverTitle(node) + ' → Интернет'} onClose={onClose}>
+    <div className="space-y-4 text-sm">
+      <div className="rounded-xl bg-elevated p-4">
+        <div className="flex items-center gap-2 text-sub"><Globe2 size={16}/>Весь VPN на выходе за ~10 с</div>
+        <strong className="block text-2xl font-semibold mt-1">{sample ? volume(sample.bytes) : 'Нет замера'}</strong>
+        {sample && <time className="text-xs text-sub" dateTime={sample.checkedAt}>Замер в {new Date(sample.checkedAt).toLocaleTimeString('ru')}</time>}
+      </div>
+      <div>
+        <div className="flex gap-2 justify-between font-medium pb-2">
+          <span>Подписки на входах</span><span className="shrink-0">{volume(total)}</span>
+        </div>
+        <div className="divide-y divide-line border-y border-line">
+          {incoming.map(p => <Link key={p.route.id} to={destination(p)} onClick={onClose}
+            className="flex gap-3 items-center justify-between py-2.5 hover:text-accent">
+            <span className="min-w-0">
+              <span className="block text-accent">{p.route.name}</span>
+              <span className="block text-xs text-sub">{p.traffic ? 'Замер в ' + new Date(p.traffic.checkedAt).toLocaleTimeString('ru') : 'Нет замера'}</span>
+            </span>
+            <span className="shrink-0">{volume(p.traffic?.bytes)}</span>
+          </Link>)}
+        </div>
+        {total === undefined && <p className="text-xs mt-2 text-sub">Для суммы нужны свежие замеры всех маршрутов через этот выход.</p>}
+      </div>
+      <p className="text-[13px] text-sub">Hysteria на выходе считает переданные и полученные данные, включая одиночные подключения, прокси и проверки через этот узел. На входах учитываются только подписки. Время замеров может различаться.</p>
+    </div>
+  </Dialog>
+}
+
 // Show the two alternative paths per entry. Use rows for larger networks so links never cover labels.
 export function Topology({ paths, current }: { paths: RouteStatus[], current: boolean }) {
-  const [help, setHelp] = useState(false)
+  const [dialog, setDialog] = useState<'help' | number>()
   const [hover, setHover] = useState<number>()
   const entries = Array.from(new Map(paths.map(p => [p.route.entryId, p.entry])).values())
-  const exits = Array.from(new Map(paths.filter(p => p.exit).map(p => [p.route.exitId, p.exit])).values())
+  const exits = Array.from(new Map(paths.map(p => [p.route.exitId, p.exit])).values()).filter((s): s is Node => !!s)
+  const selectedExit = exits.find(s => s.id === dialog)
   const nodes = [...entries, ...exits].filter((s): s is Node => !!s)
   const diagram = entries.length <= 2 && exits.length <= 1 && paths.every(p => p.entry && (!p.route.exitId || p.exit))
   const y = (index: number) => entries.length === 2 ? (index ? 194 : 66) : 130
@@ -62,15 +127,15 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
   return <div className="@container">
     {diagram && <div className="route-grid route-diagram relative h-[256px] hidden @min-[490px]:block overflow-hidden border-y border-line">
       <svg viewBox="0 0 1000 260" preserveAspectRatio="none" className="absolute inset-0 w-full h-full" aria-hidden>
-        {exit && <path d="M630 130H845" className={cascadeWorking ? 'stroke-accent' : 'stroke-dim'} opacity=".55"
+        {exit && <path d="M630 130H900" className={cascadeWorking ? 'stroke-accent' : 'stroke-dim'} opacity=".55"
           strokeDasharray={cascadeWorking ? undefined : '5 5'} vectorEffect="non-scaling-stroke" strokeWidth="2"/>}
         {paths.map(p => {
           const i = entries.indexOf(p.entry)
           const via = !!p.route.exitId
           const sy = y(i)
           const edge = i ? 224 : 36
-          const d = via ? 'M260 ' + (sy + (i ? -8 : 8)) + ' C375 ' + (sy + (i ? -8 : 8)) + ' 342 130 470 130'
-            : 'M260 ' + (sy + (i ? 7 : -7)) + ' C410 ' + (sy + (i ? 7 : -7)) + ' 340 ' + edge + ' 555 ' + edge + ' S850 ' + edge + ' 850 130'
+          const d = via ? 'M240 ' + (sy + (i ? -8 : 8)) + ' C355 ' + (sy + (i ? -8 : 8)) + ' 322 130 450 130'
+            : 'M240 ' + (sy + (i ? 7 : -7)) + ' C390 ' + (sy + (i ? 7 : -7)) + ' 340 ' + edge + ' 555 ' + edge + ' S900 ' + edge + ' 900 130'
           const color = colors[routeTone(p.state)] || (via ? 'var(--color-accent)' : 'var(--color-success)')
           return <g key={p.route.id} opacity={!hover || hover === p.route.id ? 1 : .24}>
             <path d={d} fill="none" stroke={color} vectorEffect="non-scaling-stroke" strokeWidth={hover === p.route.id ? 3 : 2}
@@ -83,9 +148,10 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
         })}
       </svg>
       {entries.map((s, i) => s && <MapNode key={s.id} node={s} paths={paths} current={current}
-        style={{ top: y(i) / 2.6 + '%', left: '3%', width: '24%' }}/>)}
-      {exit && <MapNode node={exit} paths={paths} current={current} style={{ top: '50%', left: '44%', width: '23%' }}/>}
-      <div className="absolute top-1/2 left-[85%] -translate-1/2 flex flex-col items-center text-[13px] font-medium">
+        style={{ top: y(i) / 2.6 + '%', left: '2%', width: '23.5%' }}/>)}
+      {exit && <MapNode node={exit} paths={paths} current={current} style={{ top: '50%', left: '42.5%', width: '23%' }}/>}
+      {exit && <ExitLink node={exit} current={current} inline onOpen={() => setDialog(exit.id)}/>}
+      <div className="absolute top-1/2 left-[90%] -translate-1/2 flex flex-col items-center text-[13px] font-medium">
         <div className="grid place-items-center rounded-full size-14 bg-(--primary) text-white shadow-[0_0_0_7px_#5487ff22,0_0_0_14px_#5487ff12]">
           <Globe2 size={32} strokeWidth={1.5} />
         </div>
@@ -94,16 +160,13 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
       {paths.map(p => {
         const second = entries.indexOf(p.entry) === 1
         const via = !!p.route.exitId
-        const size = volume(p)
-        const label = p.route.name + ' · ' + routeLabels[p.state] + (p.traffic ? ' · ' + size + ' за последний интервал' : ' · Нет замера трафика')
+        const label = p.route.name + ' · ' + routeLabels[p.state] + ' · ' + trafficLabel(p.traffic)
         return <Link key={p.route.id} to={destination(p)} title={label} aria-label={label}
           onMouseEnter={() => setHover(p.route.id)} onMouseLeave={() => setHover(undefined)}
           onFocus={() => setHover(p.route.id)} onBlur={() => setHover(undefined)}
-          style={{ left: via ? '35.5%' : '55%', top: (via ? entries.length === 1 ? 51 : second ? 61 : 39 : second ? 86 : 14) + '%', color: colors[routeTone(p.state)] || (via ? 'var(--color-accent)' : 'var(--color-success)') }}
+          style={{ left: via ? '34%' : '55%', top: (via ? entries.length === 1 ? 51 : second ? 61 : 39 : second ? 86 : 14) + '%', color: colors[routeTone(p.state)] || (via ? 'var(--color-accent)' : 'var(--color-success)') }}
           className="absolute -translate-1/2 grid place-items-center min-h-9 min-w-9 rounded-full group">
-          <span className="bg-layer rounded-full flex items-center gap-1 px-1.5 py-1 border border-current text-xs font-medium group-hover:ring-2 group-hover:ring-current/20">
-            <ArrowRight className={size.length > 6 ? 'hidden @min-[570px]:block' : ''} size={12} strokeWidth={3}/>{size}
-          </span>
+          <TrafficBadge bytes={p.traffic?.bytes} recent={p.traffic?.lastActiveAt}/>
         </Link>
       })}
     </div>}
@@ -111,7 +174,8 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
       {!!nodes.length && <div className="map-nodes route-grid grid gap-2 p-2 max-h-52 overflow-auto border-t border-line">
         {nodes.map(node => <MapNode key={node.id} node={node} paths={paths} current={current}/>)}
       </div>}
-      <div className="max-h-72 overflow-auto divide-y divide-line border-y border-line">
+      <div className="max-h-96 overflow-auto divide-y divide-line border-y border-line">
+        {exits.map(node => <ExitLink key={node.id} node={node} current={current} onOpen={() => setDialog(node.id)}/>)}
         {paths.map(p => <Link className="px-4 py-3 flex items-center gap-3 text-[13px] hover:bg-elevated" to={destination(p)} key={p.route.id}>
           <div className="min-w-0 grow">
             <div className="truncate font-medium">{p.route.name}</div>
@@ -119,14 +183,17 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
           </div>
           <div className="text-right max-w-[48%] shrink-0">
             <Badge dot variant={routeTone(p.state)}>{routeLabels[p.state]}</Badge>
-            <div className="text-xs text-sub mt-1">{p.traffic ? volume(p) : 'Нет замера'}</div>
+            <div className="flex items-center justify-end gap-1 text-xs text-sub mt-1" title={trafficLabel(p.traffic)}>
+              {p.traffic?.lastActiveAt && <Clock3 size={12} aria-label="Ранее был трафик"/>}
+              {p.traffic ? volume(p.traffic.bytes) : 'Нет замера'}
+            </div>
           </div>
         </Link>)}
       </div>
     </div>
     <div className="flex flex-wrap px-4 py-2.5 gap-x-4 gap-y-2 text-xs text-sub items-center justify-between">
-      <span>Трафик подписок · ~10 с</span>
-      <button className="flex items-center gap-1.5 hover:text-accent" type="button" onClick={() => setHelp(true)}>
+      <span>Трафик за последние ~10 с</span>
+      <button className="flex items-center gap-1.5 hover:text-accent" type="button" onClick={() => setDialog('help')}>
         Задержка до Main <CircleHelp size={15}/>
       </button>
     </div>
@@ -138,10 +205,12 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
       </div>}
       <Link to="/cascade" className="ml-auto hover:underline">Подтверждено {count} из {paths.length}</Link>
     </div>
-    {help && <Dialog open title="Показатели схемы" onClose={() => setHelp(false)}>
+    {selectedExit && <ExitDetails node={selectedExit} current={current} paths={paths} onClose={() => setDialog(undefined)}/>}
+    {dialog === 'help' && <Dialog open title="Показатели схемы" onClose={() => setDialog(undefined)}>
       <div className="space-y-3 text-sm text-sub">
-        <p><strong className="text-text">Трафик.</strong> На линиях показано, сколько данных передали и получили пользователи подписок за последний интервал, обычно 10 секунд. Одиночные ссылки, прокси и служебные проверки сюда не входят.</p>
-        <p>Активность узла определяется по маршрутам на схеме. Ноль означает, что трафика не было. Прочерк означает, что свежего замера нет.</p>
+        <p><strong className="text-text">На входах</strong> показан трафик подписок в обе стороны за последний интервал, обычно 10 секунд. Одиночные ссылки, прокси и служебные проверки сюда не входят.</p>
+        <p><strong className="text-text">От выхода до интернета</strong> показан весь трафик Hysteria на этом выходе. Нажмите на число, чтобы сравнить его с замерами на входах.</p>
+        <p>0 Б означает простой за один интервал. Значок часов у нуля показывает, что раньше был трафик. Время последней активности видно в карточке маршрута. Прочерк означает, что свежего замера нет.</p>
         <p><strong className="text-text">Задержка до Main.</strong> Время пути туда и обратно по существующему TCP-соединению агента с панелью. Для самого Main, старых агентов и соединений без доступного замера задержка не показывается.</p>
         <p>Пунктир означает, что работа маршрута не подтверждена. Откройте маршрут, чтобы посмотреть диагностику.</p>
       </div>

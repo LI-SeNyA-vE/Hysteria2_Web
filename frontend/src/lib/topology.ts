@@ -1,5 +1,15 @@
 import type { Server } from '@/types'
-import type { RouteStatus } from './network.ts'
+import { exitTraffic, type RouteStatus } from './network.ts'
+
+export function subscriptionTotal(paths: RouteStatus[]) {
+  if (!paths.length) return
+  let total = 0
+  for (const path of paths) {
+    if (!path.traffic) return
+    total += path.traffic.bytes
+  }
+  if (Number.isSafeInteger(total)) return total
+}
 
 export function mainRTT(node: Server, current: boolean) {
   const ms = node.mainRttMs
@@ -13,10 +23,10 @@ export function nodeStatus(node: Server, current: boolean, paths: RouteStatus[])
   if (node.connectionStatus === 'delayed') return { text: 'Отчёт устарел', tone: 'text-warning' }
   if (!node.hy2Running) return { text: 'VPN остановлен', tone: 'text-danger' }
 
-  // A single positive interval proves activity. To declare an idle node we
-  // need explicit zeros from every displayed route passing through it.
-  const relevant = paths.filter(p => p.entry?.id === node.id || p.exit?.id === node.id)
-  if (relevant.some(p => p.traffic?.bytes)) return { text: 'Есть трафик', tone: 'text-success' }
-  if (relevant.length && relevant.every(p => p.traffic?.bytes === 0)) return { text: 'Нет трафика', tone: 'text-sub' }
+  // Only the exit itself can report the total across all VPN connections.
+  const readings = node.role === 'node2' ? [exitTraffic(node, current)]
+    : paths.filter(p => p.entry?.id === node.id).map(p => p.traffic)
+  if (readings.some(sample => sample?.bytes)) return { text: 'Есть трафик', tone: 'text-success' }
+  if (readings.length && readings.every(sample => sample?.bytes === 0)) return { text: 'Нет трафика', tone: 'text-sub' }
   return { text: 'Нет замера', tone: 'text-sub' }
 }

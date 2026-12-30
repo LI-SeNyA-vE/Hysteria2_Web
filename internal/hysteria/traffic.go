@@ -17,9 +17,10 @@ type TrafficSample struct {
 }
 
 type RouteTraffic struct {
-	RouteID uint  `json:"routeId"`
-	ExitID  uint  `json:"exitId"`
-	Bytes   int64 `json:"bytes"`
+	RouteID      uint       `json:"routeId"`
+	ExitID       uint       `json:"exitId"`
+	Bytes        int64      `json:"bytes"`
+	LastActiveAt *time.Time `json:"lastActiveAt,omitempty"`
 }
 
 type trafficWindow struct {
@@ -28,11 +29,18 @@ type trafficWindow struct {
 	sample  *TrafficSample
 }
 
-func (m *Manager) trafficChildLocked() *os.Process {
-	if m.srv == nil || m.currentCascade == nil {
+func (m *Manager) currentChildLocked() *os.Process {
+	if m.srv == nil {
 		return nil
 	}
 	return m.srv.child.Load()
+}
+
+func (m *Manager) trafficChildLocked() *os.Process {
+	if m.currentCascade == nil {
+		return nil
+	}
+	return m.currentChildLocked()
 }
 
 func (m *Manager) recordTraffic(child *os.Process, usage map[string]Traffic, now time.Time) {
@@ -49,10 +57,10 @@ func (m *Manager) recordTraffic(child *os.Process, usage map[string]Traffic, now
 	if elapsed := now.Sub(last.cleared); child != last.child || elapsed < 5*time.Second || elapsed > 15*time.Second {
 		return
 	}
-	m.traffic.sample = routeTraffic(m.currentCascade.routes, usage, now)
+	m.traffic.sample = routeTraffic(m.currentCascade.routes, usage, now, last.sample)
 }
 
-func routeTraffic(routes []localRoute, usage map[string]Traffic, now time.Time) *TrafficSample {
+func routeTraffic(routes []localRoute, usage map[string]Traffic, now time.Time, previous *TrafficSample) *TrafficSample {
 	// Index routes once, then inspect only logins present in this interval.
 	index := make(map[uint]int, len(routes))
 	rows := make([]RouteTraffic, len(routes))
@@ -84,6 +92,20 @@ func routeTraffic(routes []localRoute, usage map[string]Traffic, now time.Time) 
 		}
 		rows[i].Bytes += v.TX + v.RX
 	}
+	// A missing route, changed exit or discarded interval breaks the chain.
+	if previous != nil {
+		for _, prev := range previous.Routes {
+			i, ok := index[prev.RouteID]
+			if !ok || rows[i].ExitID != prev.ExitID || rows[i].Bytes != 0 {
+				continue
+			}
+			rows[i].LastActiveAt = prev.LastActiveAt
+			if prev.Bytes > 0 {
+				at := previous.CheckedAt
+				rows[i].LastActiveAt = &at
+			}
+		}
+	}
 	rows = slices.DeleteFunc(rows, func(r RouteTraffic) bool { return r.RouteID == 0 })
 	return &TrafficSample{CheckedAt: now.UTC(), Routes: rows}
 }
@@ -95,5 +117,20 @@ func (m *Manager) TrafficSample() *TrafficSample {
 	if last.sample == nil || last.child != m.trafficChildLocked() || time.Since(last.cleared) >= 25*time.Second {
 		return nil
 	}
-	return &TrafficSample{CheckedAt: last.sample.CheckedAt, Routes: slices.Clone(last.sample.Routes)}
+	return last.sample.Clone()
+}
+
+// Clone makes snapshots safe to share with the agent and the API cache.
+func (s *TrafficSample) Clone() *TrafficSample {
+	if s == nil {
+		return nil
+	}
+	rows := slices.Clone(s.Routes)
+	for i, row := range rows {
+		if row.LastActiveAt != nil {
+			at := *row.LastActiveAt
+			rows[i].LastActiveAt = &at
+		}
+	}
+	return &TrafficSample{CheckedAt: s.CheckedAt, Routes: rows}
 }

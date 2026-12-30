@@ -35,6 +35,7 @@ type UsageStat struct {
 type HeartbeatRequest struct {
 	MainRTTMillis int                     `json:"mainRttMs,omitempty"`
 	Traffic       *hysteria.TrafficSample `json:"traffic,omitempty"`
+	ExitTraffic   *hysteria.ExitTraffic   `json:"exitTraffic,omitempty"`
 
 	ProxyEdits        bool                   `json:"proxyEdits,omitempty"`
 	Remote            string                 `json:"-"`

@@ -48,6 +48,18 @@ func Bootstrap(d *db.DB, fixedNodeToken string) (*Auth, bool, error) {
 		}
 	}
 
+	// A standalone Main never starts Hysteria, but both remote node roles
+	// still need the local stats API secret in their desired configuration.
+	statsSecret, err := d.GetSetting(models.SettingStatsSecret)
+	if err != nil {
+		return nil, false, err
+	}
+	if statsSecret == "" {
+		if err := d.SetSetting(models.SettingStatsSecret, randomHex(16)); err != nil {
+			return nil, false, err
+		}
+	}
+
 	nodeToken, err := d.GetSetting(models.SettingNodeToken)
 	if err != nil {
 		return nil, false, err
