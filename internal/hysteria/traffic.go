@@ -12,8 +12,9 @@ import (
 // TrafficSample is the last complete interval on this VPN entry. No user
 // identifiers, proxy traffic or synthetic service checks are reported.
 type TrafficSample struct {
-	CheckedAt time.Time      `json:"checkedAt"`
-	Routes    []RouteTraffic `json:"routes"`
+	CheckedAt  time.Time      `json:"checkedAt"`
+	IntervalMS int64          `json:"intervalMs,omitempty"`
+	Routes     []RouteTraffic `json:"routes"`
 }
 
 type RouteTraffic struct {
@@ -54,10 +55,14 @@ func (m *Manager) recordTraffic(child *os.Process, usage map[string]Traffic, now
 	// The first successful clear establishes a baseline. Discard gaps or
 	// catch-up ticks instead of describing them as a ten-second interval.
 	m.traffic = trafficWindow{child: child, cleared: now}
-	if elapsed := now.Sub(last.cleared); child != last.child || elapsed < 5*time.Second || elapsed > 15*time.Second {
+	elapsed := now.Sub(last.cleared)
+	if child != last.child || elapsed < 5*time.Second || elapsed > 15*time.Second {
 		return
 	}
 	m.traffic.sample = routeTraffic(m.currentCascade.routes, usage, now, last.sample)
+	if m.traffic.sample != nil {
+		m.traffic.sample.IntervalMS = elapsed.Milliseconds()
+	}
 }
 
 func routeTraffic(routes []localRoute, usage map[string]Traffic, now time.Time, previous *TrafficSample) *TrafficSample {
@@ -125,12 +130,13 @@ func (s *TrafficSample) Clone() *TrafficSample {
 	if s == nil {
 		return nil
 	}
-	rows := slices.Clone(s.Routes)
-	for i, row := range rows {
+	clone := *s
+	clone.Routes = slices.Clone(s.Routes)
+	for i, row := range clone.Routes {
 		if row.LastActiveAt != nil {
 			at := *row.LastActiveAt
-			rows[i].LastActiveAt = &at
+			clone.Routes[i].LastActiveAt = &at
 		}
 	}
-	return &TrafficSample{CheckedAt: s.CheckedAt, Routes: rows}
+	return &clone
 }

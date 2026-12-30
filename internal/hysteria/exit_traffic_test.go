@@ -37,7 +37,8 @@ func TestReadExitTraffic(t *testing.T) {
 	const unknown = -1
 	read := func(seconds, want int) {
 		t.Helper()
-		m.exitTraffic.at = time.Now().Add(-time.Duration(seconds) * time.Second)
+		last := time.Now().Add(-time.Duration(seconds)*time.Second - 375*time.Millisecond)
+		m.exitTraffic.at = last
 		before := calls
 		got := m.ReadExitTraffic("demo")
 		if calls != before+1 {
@@ -52,15 +53,18 @@ func TestReadExitTraffic(t *testing.T) {
 		if got == nil || got.Bytes != int64(want) || got.CheckedAt.IsZero() {
 			t.Fatalf("expected %d bytes, got %+v", want, got)
 		}
+		if ms := m.exitTraffic.at.Sub(last).Milliseconds(); got.IntervalMS != ms {
+			t.Fatalf("expected %d ms in exit sample, got %d", ms, got.IntervalMS)
+		}
 		data, err := json.Marshal(got)
-		if err != nil || strings.Contains(string(data), "relay") {
-			t.Fatal("relay name in exit sample")
+		if err != nil || strings.Contains(string(data), "relay") || !strings.Contains(string(data), `"intervalMs"`) {
+			t.Fatal("unexpected data in exit sample")
 		}
 	}
 	read(10, unknown)
 	body = `{"relay":{"tx":110,"rx":215}}`
-	read(10, 25)
-	read(10, 0)
+	read(7, 25)
+	read(13, 0)
 	body = `{"relay":{"tx":99,"rx":300}}` // aggregate grows despite TX reset
 	read(10, unknown)
 	read(20, unknown)

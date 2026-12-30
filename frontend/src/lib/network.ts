@@ -29,7 +29,7 @@ function routeTraffic(route: VPNRoute, entry?: Server, exit?: Server) {
   if (!row || !freshTraffic(sample.checkedAt, row.bytes)) return
   const lastActiveAt = row.bytes === 0 && row.lastActiveAt && Date.parse(row.lastActiveAt) < Date.parse(sample.checkedAt)
     ? row.lastActiveAt : undefined
-  return { bytes: row.bytes, checkedAt: sample.checkedAt, lastActiveAt }
+  return { bytes: row.bytes, checkedAt: sample.checkedAt, intervalMs: sample.intervalMs, lastActiveAt }
 }
 
 export function routeStatus(route: VPNRoute, servers: Server[], current: boolean) {

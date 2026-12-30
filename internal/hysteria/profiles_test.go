@@ -159,7 +159,7 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 		incoming.ReadTraffic("demo")
 		if i > 0 {
 			sample := incoming.TrafficSample()
-			if sample == nil || len(sample.Routes) != 3 {
+			if sample == nil || len(sample.Routes) != 3 || sample.IntervalMS < 5000 || sample.IntervalMS > 15000 {
 				t.Fatalf("entry counters missing: %+v", sample)
 			}
 			for _, row := range sample.Routes {
@@ -177,10 +177,12 @@ func checkTwoHops(t *testing.T, bin string, defaultDirect bool) {
 				measured = counter.ReadExitTraffic("demo")
 			}
 			v := counter.ReadTraffic("demo")["relay"]
-			if i > 0 && (measured == nil || measured.Bytes != v.TX+v.RX) {
+			if i > 0 && (measured == nil || measured.Bytes != v.TX+v.RX || measured.IntervalMS < 5000 || measured.IntervalMS > 15000) {
 				t.Fatalf("non-clearing exit sample %+v disagrees with relay usage %+v", measured, v)
 			}
-			t.Logf("via %s exit %s bytes=%d", proxy, port, v.TX+v.RX)
+			if measured != nil {
+				t.Logf("via %s exit %s bytes=%d interval=%dms", proxy, port, measured.Bytes, measured.IntervalMS)
+			}
 			if (v.TX+v.RX >= int64(len(payload))) != (proxy == port) {
 				t.Fatal("wrong exit")
 			}

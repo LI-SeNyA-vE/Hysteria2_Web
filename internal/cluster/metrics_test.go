@@ -48,6 +48,28 @@ func TestLatestNodeMetrics(t *testing.T) {
 	}
 }
 
+func TestAgentTrafficIntervals(t *testing.T) {
+	var r Registry
+	now := time.Now()
+	for _, tc := range []struct{ sent, want int64 }{
+		{0, 0}, {-1, 0}, {4999, 0}, {5000, 5000}, {8851, 8851}, {15000, 15000}, {15001, 0},
+	} {
+		req := HeartbeatRequest{
+			Running: true, SupportsRoutes: true,
+			Traffic:     &hysteria.TrafficSample{CheckedAt: now, IntervalMS: tc.sent, Routes: []hysteria.RouteTraffic{{RouteID: 2, Bytes: 25}}},
+			ExitTraffic: &hysteria.ExitTraffic{CheckedAt: now, IntervalMS: tc.sent, Bytes: 40},
+		}
+		r.services.storeMetrics(models.Server{ID: 1, Role: models.RoleNode1}, req, now)
+		r.services.storeMetrics(models.Server{ID: 2, Role: models.RoleNode2}, req, now)
+		_, entry, _ := r.NodeMetrics(1, now)
+		_, _, exit := r.NodeMetrics(2, now)
+		if entry == nil || entry.IntervalMS != tc.want || entry.Routes[0].Bytes != 25 ||
+			exit == nil || exit.IntervalMS != tc.want || exit.Bytes != 40 {
+			t.Fatalf("interval %d ms: entry=%+v exit=%+v", tc.sent, entry, exit)
+		}
+	}
+}
+
 func TestExitTrafficValidation(t *testing.T) {
 	now := time.Now().UTC()
 	node := models.Server{ID: 3, Role: models.RoleNode2}

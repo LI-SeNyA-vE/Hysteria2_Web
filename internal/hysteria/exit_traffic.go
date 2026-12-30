@@ -13,8 +13,9 @@ import (
 // ExitTraffic includes all bytes through the shared relay account, including
 // service checks and proxies. It must never be added to entry usage or quotas.
 type ExitTraffic struct {
-	CheckedAt time.Time `json:"checkedAt"`
-	Bytes     int64     `json:"bytes"`
+	CheckedAt  time.Time `json:"checkedAt"`
+	IntervalMS int64     `json:"intervalMs,omitempty"`
+	Bytes      int64     `json:"bytes"`
 }
 
 type exitTrafficWindow struct {
@@ -34,6 +35,7 @@ func (m *Manager) ReadExitTraffic(secret string) *ExitTraffic {
 	if child != nil && secret != "" {
 		total = m.exitCounters(secret)
 	}
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	last := m.exitTraffic
@@ -41,16 +43,16 @@ func (m *Manager) ReadExitTraffic(secret string) *ExitTraffic {
 	if total == nil || child != m.currentChildLocked() {
 		return nil
 	}
-	now := time.Now()
 	m.exitTraffic = exitTrafficWindow{child: child, at: now, total: *total}
-	if elapsed := now.Sub(last.at); last.child != child || elapsed < 5*time.Second || elapsed > 15*time.Second {
+	elapsed := now.Sub(last.at)
+	if last.child != child || elapsed < 5*time.Second || elapsed > 15*time.Second {
 		return nil
 	}
 	tx, rx := total.TX-last.total.TX, total.RX-last.total.RX
 	if tx < 0 || rx < 0 || tx > math.MaxInt64-rx {
 		return nil
 	}
-	return &ExitTraffic{CheckedAt: now.UTC(), Bytes: tx + rx}
+	return &ExitTraffic{CheckedAt: now.UTC(), IntervalMS: elapsed.Milliseconds(), Bytes: tx + rx}
 }
 
 func (m *Manager) exitCounters(secret string) *Traffic {

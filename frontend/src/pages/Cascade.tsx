@@ -18,8 +18,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import type { Server } from '@/types'
-import { formatBytes } from '@/lib/utils'
-import { mainRTT } from '@/lib/topology'
+import { formatRate, mainRTT, sampleVolume } from '@/lib/topology'
 
 
 function Health({ server, current }: { server: Server, current: boolean }) {
@@ -199,7 +198,8 @@ function RouteDetails({ path, current, onClose }: { path: RouteStatus, current: 
         })}
       </div>
       <div className="text-[13px] text-sub flex flex-wrap gap-x-3 gap-y-1 justify-between">
-        <span>Трафик подписок за ~10 с · <strong className="text-text">{path.traffic ? formatBytes(path.traffic.bytes / 2 ** 30) : 'Нет замера'}</strong></span>
+        <span>Средняя скорость по подпискам · <strong className="text-text">{path.traffic ? formatRate(path.traffic) : 'Нет замера'}</strong></span>
+        {path.traffic && <span>{sampleVolume(path.traffic)}</span>}
         {path.traffic && <time dateTime={path.traffic.checkedAt}>Замер в {new Date(path.traffic.checkedAt).toLocaleTimeString('ru')}</time>}
         {path.traffic?.bytes === 0 && <p className="w-full">{path.traffic.lastActiveAt
           ? <>Последний замер с трафиком · <time dateTime={path.traffic.lastActiveAt}>{new Date(path.traffic.lastActiveAt).toLocaleString('ru')}</time></>

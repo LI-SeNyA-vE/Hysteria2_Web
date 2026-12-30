@@ -80,18 +80,19 @@ export function createPanel(origin) {
     const paths = [{ id: 0, exitId: exit?.id ?? 0 }, ...routes.filter(r => r.entryId === node.id)]
     const routeChecks = node.supportsRoutes && node.hy2Running
       ? paths.map(({ id, exitId }) => ({ routeId: id, exitId, services: services(node.id, exitId) })) : []
-    const tick = Math.floor(Date.now() / 10000)
+    const intervalMs = 10000
+    const tick = Math.floor(Date.now() / intervalMs)
     const mainRttMs = node === main ? undefined : (node.id === 2 ? 11 : 42) + tick % 3
-    const checkedAt = new Date(tick * 10000).toISOString()
+    const checkedAt = new Date(tick * intervalMs).toISOString()
     const routeTraffic = node.supportsRoutes && node.hy2Running ? {
-      checkedAt,
+      checkedAt, intervalMs,
       routes: paths.filter(p => p.id).map(path => ({
         routeId: path.id, exitId: path.exitId, bytes: sampleBytes(path, tick),
       })),
     } : undefined
     // The exit also carries connections outside the subscription routes.
     const exitTraffic = node.role === 'node2' && node.hy2Running ? {
-      checkedAt,
+      checkedAt, intervalMs,
       bytes: routes.filter(r => r.exitId === node.id && find(servers, r.entryId).hy2Running)
         .reduce((sum, path) => sum + sampleBytes(path, tick), (28 + tick % 40) * 1024),
     } : undefined

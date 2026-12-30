@@ -98,7 +98,7 @@ func currentTraffic(sample *hysteria.TrafficSample, entry uint, paths map[uint]m
 	if age := now.Sub(sample.CheckedAt); age < -15*time.Second || age >= 25*time.Second {
 		return nil
 	}
-	out := &hysteria.TrafficSample{CheckedAt: sample.CheckedAt}
+	out := &hysteria.TrafficSample{CheckedAt: sample.CheckedAt, IntervalMS: sample.IntervalMS}
 	seen := make(map[uint]bool)
 	for _, row := range sample.Routes {
 		path, ok := paths[row.RouteID]

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exitTraffic, routeStatus } from '../src/lib/network.ts'
-import { nodeStatus, mainRTT, subscriptionTotal } from '../src/lib/topology.ts'
+import { formatRate, nodeStatus, mainRTT, sampleVolume, subscriptionTotal } from '../src/lib/topology.ts'
 import { createPanel } from '../demo/panel.mjs'
 
 function network() {
@@ -50,12 +50,54 @@ test('demo reports traffic on both Selectel routes and a separate exit reading',
   const readings = () => {
     const [, entry, exit] = panel.api('GET', '/servers', new URLSearchParams(), {})
     assert.deepEqual(entry.routeTraffic.routes.map(r => r.exitId), [0, exit.id])
+    assert.equal(entry.routeTraffic.intervalMs, 10000)
+    assert.equal(exit.exitTraffic.intervalMs, 10000)
     return [...entry.routeTraffic.routes.map(r => r.bytes), exit.exitTraffic.bytes]
   }
   const first = readings()
   t.mock.timers.tick(10000)
   const next = readings()
   assert.ok(next.every((bytes, i) => bytes > 0 && first[i] > 0 && first[i] !== bytes))
+})
+
+test('route and exit rates use their own measured intervals and decimal bit units', () => {
+  const { servers: [main,, exit], paths } = network()
+  const status = () => paths().find(p => p.entry === main && p.exit === exit)
+  const route = main.routeTraffic.routes.find(r => r.exitId === exit.id)
+  route.bytes = 360 * 1024
+  assert.equal(formatRate(status().traffic), '295 Кбит/с')
+  assert.equal(sampleVolume(status().traffic), '360 КиБ за 10 с')
+  main.routeTraffic.intervalMs = 7500
+  assert.equal(formatRate(status().traffic), '393 Кбит/с')
+  assert.equal(sampleVolume(status().traffic), '360 КиБ за 7,5 с')
+  exit.exitTraffic = { ...exit.exitTraffic, bytes: 526344, intervalMs: 5119 }
+  assert.equal(formatRate(exitTraffic(exit, true)), '823 Кбит/с')
+  assert.equal(formatRate(exitTraffic(exit, false)), '—')
+  assert.equal(formatRate(paths(false)[0].traffic), '—')
+})
+
+test('bit rates preserve idle, very small transfers and unit boundaries', () => {
+  const rate = (bytes, intervalMs = 10000) => formatRate({ bytes, intervalMs })
+  assert.equal(rate(0), '0 бит/с')
+  assert.equal(rate(1), '<1 бит/с')
+  assert.equal(rate(250), '200 бит/с')
+  assert.equal(rate(1250), '1 Кбит/с')
+  assert.equal(rate(1249999), '1 Мбит/с')
+  assert.equal(rate(1500000), '1,2 Мбит/с')
+  assert.equal(rate(1250000000), '1 Гбит/с')
+  assert.equal(rate(1250000, 5000), '2 Мбит/с')
+  assert.equal(rate(1875000, 15000), '1 Мбит/с')
+})
+
+test('missing and invalid intervals keep the volume without inventing a speed', () => {
+  const { servers: [main,, exit], paths } = network()
+  for (const ms of [undefined, null, 0, -1, 4999, 15001, NaN, 5000.5, '10000']) {
+    main.routeTraffic.intervalMs = exit.exitTraffic.intervalMs = ms
+    for (const sample of [paths()[0].traffic, exitTraffic(exit, true)]) {
+      assert.equal(formatRate(sample), '—')
+      assert.match(sampleVolume(sample), /[КМ]иБ · Длительность неизвестна/)
+    }
+  }
 })
 
 test('the exit measures all relay traffic independently of subscription totals', () => {

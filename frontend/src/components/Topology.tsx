@@ -3,7 +3,8 @@ import { ArrowRight, CircleHelp, Clock3, Globe2, Radio, Server, Waypoints } from
 import { PanelLink as Link } from '@/components/layout/PanelLink'
 import { exitTraffic, isMain, routeLabels, routeTone, serverLink, serverTitle, type RouteStatus } from '@/lib/network'
 import type { Server as Node } from '@/types'
-import { mainRTT, nodeStatus, subscriptionTotal } from '@/lib/topology'
+import { formatRate, mainRTT, nodeStatus, sampleVolume, subscriptionTotal, type TrafficReading } from '@/lib/topology'
+import { formatBytes } from '@/lib/utils'
 import { Badge } from './ui/badge'
 import { Dialog } from './ui/dialog'
 
@@ -33,30 +34,16 @@ function MapNode({ node, paths, current, style }: {
   </Link>
 }
 
-const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ', 'ПиБ']
-const compact = new Intl.NumberFormat('ru', { maximumFractionDigits: 1, useGrouping: false })
-
-function volume(amount?: number) {
-  if (amount === undefined) return '—'
-  let unit = 0
-  while (amount >= 1024) {
-    amount /= 1024
-    unit++
-  }
-  return (amount >= 10 ? Math.round(amount) : compact.format(amount)) + ' ' + units[unit]
-}
-
-function trafficLabel(sample?: { bytes: number, checkedAt: string, lastActiveAt?: string }) {
+function trafficLabel(sample?: TrafficReading) {
   if (!sample) return 'Нет замера трафика'
   const last = sample.lastActiveAt ? ' · Последний замер с трафиком ' + new Date(sample.lastActiveAt).toLocaleString('ru') : ''
-  return volume(sample.bytes) + ' за ~10 с · Замер в ' + new Date(sample.checkedAt).toLocaleTimeString('ru') + last
+  return 'Средняя скорость ' + formatRate(sample) + ' · ' + sampleVolume(sample) + ' · Замер в ' + new Date(sample.checkedAt).toLocaleTimeString('ru') + last
 }
 
-function TrafficBadge({ bytes, recent }: { bytes?: number, recent?: string }) {
-  const size = volume(bytes)
-  const Icon = recent ? Clock3 : ArrowRight
-  return <span className="bg-layer rounded-full flex items-center gap-1 px-1.5 py-1 border border-current text-xs font-medium whitespace-nowrap group-hover:ring-2 group-hover:ring-current/20">
-    <Icon className={size.length > 6 ? 'hidden @min-[570px]:block' : ''} size={12} strokeWidth={recent ? 2 : 3}/>{size}
+function RateBadge({ sample }: { sample?: TrafficReading }) {
+  return <span className="bg-layer rounded-full flex items-center gap-1 px-1 @min-[550px]:px-1.5 py-1 border border-current text-[11px] leading-4 @min-[550px]:text-xs font-medium whitespace-nowrap group-hover:ring-2 group-hover:ring-current/20">
+    {sample?.lastActiveAt ? <Clock3 size={12} aria-hidden/> : <ArrowRight className="hidden @min-[650px]:block" size={12} strokeWidth={3} aria-hidden/>}
+    {formatRate(sample)}
   </span>
 }
 
@@ -73,7 +60,7 @@ function ExitLink({ node, current, onOpen, inline }: {
       <span className="block truncate text-[13px] font-medium text-text">{name}</span>
       <span className="block text-xs text-sub">Весь трафик VPN на выходе</span>
     </span>}
-    <TrafficBadge bytes={sample?.bytes}/>
+    <RateBadge sample={sample}/>
   </button>
 }
 
@@ -86,13 +73,16 @@ function ExitDetails({ node, current, paths, onClose }: {
   return <Dialog open title={serverTitle(node) + ' → Интернет'} onClose={onClose}>
     <div className="space-y-4 text-sm">
       <div className="rounded-xl bg-elevated p-4">
-        <div className="flex items-center gap-2 text-sub"><Globe2 size={16}/>Весь VPN на выходе за ~10 с</div>
-        <strong className="block text-2xl font-semibold mt-1">{sample ? volume(sample.bytes) : 'Нет замера'}</strong>
-        {sample && <time className="text-xs text-sub" dateTime={sample.checkedAt}>Замер в {new Date(sample.checkedAt).toLocaleTimeString('ru')}</time>}
+        <div className="flex items-center gap-2 text-sub"><Globe2 size={16}/>Средняя скорость VPN на выходе</div>
+        <strong className="block text-2xl font-semibold mt-1">{sample ? formatRate(sample) : 'Нет замера'}</strong>
+        {sample && <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 mt-1 text-[13px] text-sub">
+          <span>{sampleVolume(sample)}</span>
+          <time dateTime={sample.checkedAt}>Замер в {new Date(sample.checkedAt).toLocaleTimeString('ru')}</time>
+        </div>}
       </div>
       <div>
         <div className="flex gap-2 justify-between font-medium pb-2">
-          <span>Подписки на входах</span><span className="shrink-0">{volume(total)}</span>
+          <span>Объём по подпискам на входах</span><span className="shrink-0">{total === undefined ? '—' : formatBytes(total / 2 ** 30)}</span>
         </div>
         <div className="divide-y divide-line border-y border-line">
           {incoming.map(p => <Link key={p.route.id} to={destination(p)} onClick={onClose}
@@ -101,7 +91,10 @@ function ExitDetails({ node, current, paths, onClose }: {
               <span className="block text-accent">{p.route.name}</span>
               <span className="block text-xs text-sub">{p.traffic ? 'Замер в ' + new Date(p.traffic.checkedAt).toLocaleTimeString('ru') : 'Нет замера'}</span>
             </span>
-            <span className="shrink-0">{volume(p.traffic?.bytes)}</span>
+            <span className="max-w-[48%] text-right">
+              <span className="whitespace-nowrap font-medium">{formatRate(p.traffic)}</span>
+              {p.traffic && <span className="block text-xs text-sub">{sampleVolume(p.traffic)}</span>}
+            </span>
           </Link>)}
         </div>
         {total === undefined && <p className="text-xs mt-2 text-sub">Для суммы нужны свежие замеры всех маршрутов через этот выход.</p>}
@@ -166,7 +159,7 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
           onFocus={() => setHover(p.route.id)} onBlur={() => setHover(undefined)}
           style={{ left: via ? '34%' : '55%', top: (via ? entries.length === 1 ? 51 : second ? 61 : 39 : second ? 86 : 14) + '%', color: colors[routeTone(p.state)] || (via ? 'var(--color-accent)' : 'var(--color-success)') }}
           className="absolute -translate-1/2 grid place-items-center min-h-9 min-w-9 rounded-full group">
-          <TrafficBadge bytes={p.traffic?.bytes} recent={p.traffic?.lastActiveAt}/>
+          <RateBadge sample={p.traffic}/>
         </Link>
       })}
     </div>}
@@ -185,14 +178,14 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
             <Badge dot variant={routeTone(p.state)}>{routeLabels[p.state]}</Badge>
             <div className="flex items-center justify-end gap-1 text-xs text-sub mt-1" title={trafficLabel(p.traffic)}>
               {p.traffic?.lastActiveAt && <Clock3 size={12} aria-label="Ранее был трафик"/>}
-              {p.traffic ? volume(p.traffic.bytes) : 'Нет замера'}
+              {p.traffic ? formatRate(p.traffic) : 'Нет замера'}
             </div>
           </div>
         </Link>)}
       </div>
     </div>
     <div className="flex flex-wrap px-4 py-2.5 gap-x-4 gap-y-2 text-xs text-sub items-center justify-between">
-      <span>Трафик за последние ~10 с</span>
+      <span>Средняя скорость за ~10 с</span>
       <button className="flex items-center gap-1.5 hover:text-accent" type="button" onClick={() => setDialog('help')}>
         Задержка до Main <CircleHelp size={15}/>
       </button>
@@ -208,9 +201,9 @@ export function Topology({ paths, current }: { paths: RouteStatus[], current: bo
     {selectedExit && <ExitDetails node={selectedExit} current={current} paths={paths} onClose={() => setDialog(undefined)}/>}
     {dialog === 'help' && <Dialog open title="Показатели схемы" onClose={() => setDialog(undefined)}>
       <div className="space-y-3 text-sm text-sub">
-        <p><strong className="text-text">На входах</strong> показан трафик подписок в обе стороны за последний интервал, обычно 10 секунд. Одиночные ссылки, прокси и служебные проверки сюда не входят.</p>
-        <p><strong className="text-text">От выхода до интернета</strong> показан весь трафик Hysteria на этом выходе. Нажмите на число, чтобы сравнить его с замерами на входах.</p>
-        <p>0 Б означает простой за один интервал. Значок часов у нуля показывает, что раньше был трафик. Время последней активности видно в карточке маршрута. Прочерк означает, что свежего замера нет.</p>
+        <p><strong className="text-text">Средняя скорость</strong> показывает, сколько бит в секунду передано и получено суммарно. Объём в байтах умножаем на 8 и делим на время между замерами. Нажмите на скорость, чтобы увидеть объём и длительность интервала.</p>
+        <p><strong className="text-text">На входах</strong> учитываем только подписки. <strong className="text-text">На выходе в интернет</strong> учитываем весь трафик Hysteria, включая одиночные подключения, прокси и проверки через этот узел.</p>
+        <p>0 бит/с означает простой за один интервал. Значок часов у нуля показывает, что раньше был трафик. Прочерк означает, что нет свежего замера или неизвестна его длительность.</p>
         <p><strong className="text-text">Задержка до Main.</strong> Время пути туда и обратно по существующему TCP-соединению агента с панелью. Для самого Main, старых агентов и соединений без доступного замера задержка не показывается.</p>
         <p>Пунктир означает, что работа маршрута не подтверждена. Откройте маршрут, чтобы посмотреть диагностику.</p>
       </div>

@@ -64,6 +64,24 @@ func TestReadTrafficSharesOneClear(t *testing.T) {
 	}
 }
 
+func TestRouteTrafficInterval(t *testing.T) {
+	for _, ms := range []int64{5000, 7345, 11678, 15000} {
+		m := trafficManager()
+		child := m.srv.child.Load()
+		now := time.Now()
+		m.recordTraffic(child, map[string]Traffic{}, now.Add(-time.Duration(ms)*time.Millisecond))
+		m.recordTraffic(child, map[string]Traffic{"vpnpath_11_1": {TX: 42}}, now)
+		sample := m.TrafficSample()
+		if sample == nil || sample.IntervalMS != ms {
+			t.Fatalf("expected %d ms in cloned sample, got %+v", ms, sample)
+		}
+		data, err := json.Marshal(sample)
+		if err != nil || strings.Count(string(data), `"intervalMs"`) != 1 {
+			t.Fatalf("expected one interval for all routes, got %s", data)
+		}
+	}
+}
+
 func TestRouteTrafficWindow(t *testing.T) {
 	m := trafficManager()
 	child := m.srv.child.Load()

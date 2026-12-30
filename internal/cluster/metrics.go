@@ -19,6 +19,15 @@ func freshTraffic(checkedAt, now time.Time) bool {
 	return age >= -15*time.Second && age < 25*time.Second
 }
 
+// Older agents provide the byte count without the observation interval.
+// Keep the volume usable, but only expose durations accepted by the collector.
+func trafficInterval(ms int64) int64 {
+	if ms < 5000 || ms > 15000 {
+		return 0
+	}
+	return ms
+}
+
 // A port-check reply is a second POST in the same round, without new counters.
 func (c *serviceCache) storeMetrics(server models.Server, req HeartbeatRequest, now time.Time) {
 	if req.PortResult != nil {
@@ -30,10 +39,12 @@ func (c *serviceCache) storeMetrics(server models.Server, req HeartbeatRequest, 
 	}
 	if server.Role == models.RoleNode1 && req.Running && req.SupportsRoutes && req.Traffic != nil && freshTraffic(req.Traffic.CheckedAt, now) {
 		next.traffic = req.Traffic.Clone()
+		next.traffic.IntervalMS = trafficInterval(next.traffic.IntervalMS)
 	}
 	if server.Role == models.RoleNode2 && req.Running && req.ExitTraffic != nil {
 		sample := *req.ExitTraffic
 		if freshTraffic(sample.CheckedAt, now) && sample.Bytes >= 0 && sample.Bytes < 1<<53 {
+			sample.IntervalMS = trafficInterval(sample.IntervalMS)
 			next.exitTraffic = &sample
 		}
 	}

@@ -83,14 +83,14 @@ func TestServerListRouteTraffic(t *testing.T) {
 		}
 		return rows
 	}
-	sample := &hysteria.TrafficSample{CheckedAt: now, Routes: []hysteria.RouteTraffic{{RouteID: route.ID, ExitID: exit.ID, Bytes: 2048}}}
+	sample := &hysteria.TrafficSample{CheckedAt: now, IntervalMS: 9125, Routes: []hysteria.RouteTraffic{{RouteID: route.ID, ExitID: exit.ID, Bytes: 2048}}}
 	beat(entry, 13, sample)
 	beat(exit, 39, sample)
 	rows := list()
 	if rows[0].MainRTTMillis != 13 || rows[1].MainRTTMillis != 39 || rows[1].RouteTraffic != nil {
 		t.Fatal("incorrect node scope")
 	}
-	if a := rows[0].RouteTraffic; a == nil || len(a.Routes) != 1 || a.Routes[0].Bytes != 2048 {
+	if a := rows[0].RouteTraffic; a == nil || a.IntervalMS != 9125 || len(a.Routes) != 1 || a.Routes[0].Bytes != 2048 {
 		t.Fatalf("missing route counters independent of service checks: %+v", a)
 	}
 	sample.Routes[0].Bytes = 0
@@ -113,7 +113,7 @@ func TestServerListRouteTraffic(t *testing.T) {
 	beatExit := func(running bool, size int64) {
 		t.Helper()
 		_, err := s.registry.Heartbeat(cluster.HeartbeatRequest{Name: exit.Name, KeyHash: exit.NodeKeyHash,
-			Running: running, ExitTraffic: &hysteria.ExitTraffic{CheckedAt: now, Bytes: size}})
+			Running: running, ExitTraffic: &hysteria.ExitTraffic{CheckedAt: now, IntervalMS: 10842, Bytes: size}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestServerListRouteTraffic(t *testing.T) {
 	for _, size := range []int64{512, 0} {
 		beatExit(true, size)
 		rows := list()
-		if got := rows[1].ExitTraffic; got == nil || got.Bytes != size || !got.CheckedAt.Equal(now) ||
+		if got := rows[1].ExitTraffic; got == nil || got.IntervalMS != 10842 || got.Bytes != size || !got.CheckedAt.Equal(now) ||
 			rows[1].RouteTraffic != nil || rows[0].ExitTraffic != nil {
 			t.Fatalf("exit counter missing or attributed to another node: %+v", rows)
 		}

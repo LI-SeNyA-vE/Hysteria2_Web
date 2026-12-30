@@ -4,9 +4,10 @@ export type ServerRole = 'main' | 'node1' | 'node2' | 'main_node1'
 
 export interface Server {
   mainRttMs?: number
-  exitTraffic?: { checkedAt: string, bytes: number }
+  exitTraffic?: { checkedAt: string, intervalMs?: number, bytes: number }
   routeTraffic?: {
     checkedAt: string
+    intervalMs?: number
     routes: { routeId: number, exitId: number, bytes: number, lastActiveAt?: string }[]
   }
   routeChecks?: {
